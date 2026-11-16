@@ -1,0 +1,29 @@
+import { build } from 'esbuild'
+import { copyFile, mkdir, rm } from 'node:fs/promises'
+
+const desktop = 'apps/desktop/src'
+await rm('dist', { recursive: true, force: true })
+await mkdir('dist/ui', { recursive: true })
+
+await Promise.all([
+  build({
+    entryPoints: { main: desktop + '/main/index.ts', preload: desktop + '/preload/index.ts' },
+    outdir: 'dist',
+    outExtension: { '.js': '.cjs' },
+    bundle: true,
+    external: ['electron'],
+    platform: 'node',
+    target: 'node24',
+    format: 'cjs',
+  }),
+  build({
+    entryPoints: [desktop + '/renderer/workspace.tsx'],
+    outdir: 'dist/ui',
+    bundle: true,
+    platform: 'browser',
+    jsx: 'automatic',
+    define: { 'process.env.NODE_ENV': '"production"' },
+    minify: true,
+  }),
+  copyFile(desktop + '/renderer/index.html', 'dist/ui/index.html'),
+])
