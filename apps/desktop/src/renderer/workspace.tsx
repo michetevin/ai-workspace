@@ -5,6 +5,8 @@ import {
   projectInput, setupInput, statuses, type Project, type Workspace, type WorkspaceApi,
 } from '../../../../packages/domain/contracts.ts'
 import './workspace.css'
+import { AssistantPage, BrowserPage, MediaPage, OfficePage, SyncPage, UpdatesPage } from './tools.tsx'
+import { ActivitiesPage } from './activities.tsx'
 
 declare global { interface Window { workspace: WorkspaceApi } }
 
@@ -84,6 +86,7 @@ function SetupWizard({ onReady }: { onReady: (data: Workspace) => void }) {
 }
 
 function Projects({ data, onChange }: { data: Workspace; onChange: (data: Workspace) => void }) {
+  const [section, setSection] = useState('Projects')
   const [project, setProject] = useState<Project | null>(null)
   const [search, setSearch] = useState('')
   const [error, setError] = useState('')
@@ -111,7 +114,19 @@ function Projects({ data, onChange }: { data: Workspace; onChange: (data: Worksp
 
   return <div className="shell" style={palette(org.branding)} data-theme={org.branding.theme}>
     <header className="top"><strong>{org.name}</strong><span>Local workspace</span></header>
-    <main className="workspace">
+    <nav className="workspace-nav" aria-label="Workspace">
+      {['Projects', 'Activities', 'Browser', 'Office', 'Media tools', 'Team sync', 'Ask AI', 'Settings'].map(label =>
+        <button key={label} type="button" className="secondary" aria-current={section === label ? 'page' : undefined}
+          onClick={() => { setSection(label); void window.workspace.snapshot().then(onChange).catch(() => {}) }}>{label}</button>)}
+    </nav>
+    {section === 'Browser' && <BrowserPage />}
+    {section === 'Activities' && <ActivitiesPage data={data} onChange={onChange} />}
+    {section === 'Office' && <OfficePage />}
+    {section === 'Media tools' && <MediaPage />}
+    {section === 'Team sync' && <SyncPage onChange={onChange} />}
+    {section === 'Settings' && <UpdatesPage />}
+    {section === 'Ask AI' && <AssistantPage projects={data.projects} />}
+    {section === 'Projects' && <main className="workspace">
       <section>
         <div className="section-title"><h1>Projects</h1>
           <input type="search" aria-label="Search projects" placeholder="Search projects" value={search} onChange={event => setSearch(event.target.value)} />
@@ -144,7 +159,7 @@ function Projects({ data, onChange }: { data: Workspace; onChange: (data: Worksp
           <button disabled={busy}>{project ? 'Save project' : 'Create project'}</button>
         </div>
       </form>
-    </main>
+    </main>}
   </div>
 }
 

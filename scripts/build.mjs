@@ -11,7 +11,7 @@ await Promise.all([
     outdir: 'dist',
     outExtension: { '.js': '.cjs' },
     bundle: true,
-    external: ['electron'],
+    external: ['electron', 'electron-updater'],
     platform: 'node',
     target: 'node24',
     format: 'cjs',

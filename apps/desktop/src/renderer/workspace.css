@@ -63,6 +63,33 @@ ul { padding: 0; margin: 0; list-style: none; }
 .activity li { border-top: 1px solid var(--border); display: flex; justify-content: space-between; gap: .8rem; padding: .65rem 0; overflow-wrap: anywhere; }
 .activity time { flex: none; }
 .startup { padding: 2rem; }
+.workspace-nav { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .7rem 2rem; background: var(--surface); border-bottom: 1px solid var(--border); }
+.workspace-nav [aria-current="page"], .browser-tab [aria-pressed="true"] { box-shadow: inset 0 -3px 0 var(--brand); }
+.tool-page { max-width: 980px; margin: auto; padding: 2rem; }
+.tool-page > .panel + .panel { margin-top: 1rem; }
+.tool-page form > label { margin-block: .7rem; }
+.tool-actions { display: flex; gap: .6rem; flex-wrap: wrap; }
+.ai-answer { white-space: pre-wrap; overflow-wrap: anywhere; padding: 1rem; margin-top: 1rem; background: var(--background); border-radius: 8px; }
+.browser-page { padding: 1rem 1.4rem; }
+.browser-tabs, .browser-tab, .browser-controls { display: flex; gap: .38rem; align-items: center; }
+.browser-tabs { overflow-x: auto; margin-bottom: .65rem; }
+.browser-tabs button { white-space: nowrap; padding-inline: .55rem; }
+.browser-tab button:first-child { max-width: 13rem; overflow: hidden; text-overflow: ellipsis; }
+.browser-controls input { min-width: 5rem; flex: 1; }
+.browser-columns { display: grid; gap: .65rem; margin-top: .65rem; grid-template-columns: minmax(9rem, .23fr) minmax(0, 1fr); }
+.browser-list, .browser-surface { height: max(340px, calc(100vh - 230px)); }
+.browser-list { overflow-y: auto; padding: .7rem; }
+.browser-list button { display: block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin-top: .4rem; }
+.browser-surface { background: var(--surface); border: 1px solid var(--border); overflow: hidden; }
+.browser-surface p { margin: 1rem; color: var(--muted); }
+.activity-editor { margin-top: 1rem; }
+.checklist { margin-block: .6rem; }
+.checklist label { display: flex; align-items: center; gap: .5rem; }
+.checklist input { width: auto; }
+.document-link { overflow-wrap: anywhere; }
+.tool-page details { margin-top: .8rem; }
+.tool-page label.inline-check { display: flex; align-items: center; }
+.inline-check input { width: auto; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (max-width: 870px) {
   .workspace { padding: 1.25rem; grid-template-columns: minmax(0, 1fr) minmax(15rem, .85fr); }

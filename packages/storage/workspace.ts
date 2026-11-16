@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
+import { z } from 'zod'
 import { brandingManifest } from '../branding/manifest.ts'
 import {
-  projectEdit, projectInput, setupInput,
-  type AuditEntry, type Organization, type Project, type Workspace,
+  activityEdit, activityInput, initialCategories, projectEdit, projectInput, setupInput,
+  type Activity, type AuditEntry, type Organization, type Project, type Workspace,
 } from '../domain/contracts.ts'
 
 export class WorkspaceStore {
@@ -16,7 +17,7 @@ export class WorkspaceStore {
     try {
       this.#db.exec('PRAGMA foreign_keys = ON; PRAGMA trusted_schema = OFF;')
       const schema = this.#db.prepare('PRAGMA user_version').get()?.user_version
-      if (schema !== 0 && schema !== 1) throw new Error('This workspace requires a newer application.')
+      if (schema !== 0 && schema !== 1 && schema !== 2) throw new Error('This workspace requires a newer application.')
       if (schema === 0) this.#transaction(() => this.#db.exec(`
         CREATE TABLE organization (
           slot INTEGER PRIMARY KEY CHECK (slot = 1), id TEXT NOT NULL UNIQUE,
@@ -36,6 +37,24 @@ export class WorkspaceStore {
         ) STRICT;
         PRAGMA user_version = 1;
       `))
+      if (schema < 2) this.#transaction(() => this.#db.exec(`
+        CREATE TABLE activity (
+          id TEXT PRIMARY KEY, organizationId TEXT NOT NULL REFERENCES organization(id),
+          projectId TEXT NOT NULL REFERENCES project(id),
+          data TEXT NOT NULL CHECK (json_valid(data)),
+          version INTEGER NOT NULL CHECK (version >= 1)
+        ) STRICT;
+        CREATE INDEX activity_project ON activity(organizationId, projectId);
+        CREATE TABLE activity_comment (
+          id INTEGER PRIMARY KEY, activityId TEXT NOT NULL REFERENCES activity(id),
+          author TEXT NOT NULL, text TEXT NOT NULL, at TEXT NOT NULL
+        ) STRICT;
+        CREATE TABLE category (
+          organizationId TEXT NOT NULL REFERENCES organization(id), label TEXT NOT NULL,
+          PRIMARY KEY (organizationId, label)
+        ) STRICT;
+        PRAGMA user_version = 2;
+      `))
       this.#db.exec('PRAGMA journal_mode = WAL;')
     } catch (error) {
       this.#db.close()
@@ -47,7 +66,7 @@ export class WorkspaceStore {
 
   snapshot(): Workspace {
     const organization = this.#organization()
-    if (!organization) return { version: this.#version, organization, projects: [], recent: [] }
+    if (!organization) return { version: this.#version, organization, projects: [], activities: [], categories: initialCategories, recent: [] }
     const projects = this.#db.prepare(`
       SELECT id, title, objective, deadline, status, version FROM project
       WHERE organizationId = ? ORDER BY rowid DESC
@@ -56,7 +75,25 @@ export class WorkspaceStore {
       SELECT id, action, subject, occurredAt FROM audit
       WHERE organizationId = ? ORDER BY id DESC LIMIT 20
     `).all(organization.id) as AuditEntry[]
-    return { version: this.#version, organization, projects, recent }
+    const comments = this.#db.prepare('SELECT author, text, at FROM activity_comment WHERE activityId = ? ORDER BY id')
+    const activities = this.#db.prepare(`
+      SELECT id, projectId, data, version FROM activity WHERE organizationId = ? ORDER BY rowid DESC
+    `).all(organization.id).map(row => ({
+      ...activityEdit.parse({ ...JSON.parse(String(row.data)), id: row.id, projectId: row.projectId, version: row.version }),
+      comments: comments.all(row.id) as Activity['comments'],
+    }))
+    return { version: this.#version, organization, projects, activities, categories: this.#categories(organization.id), recent }
+  }
+
+  ready() { return Boolean(this.#organization()) }
+
+  backup(path: string) {
+    this.#db.prepare('VACUUM INTO ?').run(path)
+    const copy = new DatabaseSync(path, { readOnly: true })
+    try {
+      if (copy.prepare('PRAGMA integrity_check').get()?.integrity_check !== 'ok' ||
+        copy.prepare('PRAGMA user_version').get()?.user_version !== 2) throw new Error('Database backup failed validation.')
+    } finally { copy.close() }
   }
 
   setup(input: unknown): Workspace {
@@ -99,6 +136,80 @@ export class WorkspaceStore {
       this.#audit(organizationId, 'Project updated', data.title)
     })
     return this.snapshot()
+  }
+
+  applySharedProject(id: string, input: unknown) {
+    const projectId = z.uuid().parse(id)
+    const data = projectInput.parse(input)
+    this.#transaction(() => {
+      const org = this.#requireOrganization()
+      this.#db.prepare(`
+        INSERT INTO project(id, organizationId, title, objective, deadline, status, version)
+        VALUES (?, ?, ?, ?, ?, ?, 1)
+        ON CONFLICT(id) DO UPDATE SET title=excluded.title, objective=excluded.objective,
+          deadline=excluded.deadline, status=excluded.status, version=project.version+1
+        WHERE project.organizationId=excluded.organizationId
+      `).run(projectId, org, data.title, data.objective, data.deadline, data.status)
+      this.#audit(org, 'Shared project received', data.title)
+    })
+  }
+
+  saveActivity(input: unknown) {
+    const data = z.union([activityEdit, activityInput]).parse(input)
+    this.#transaction(() => {
+      const organizationId = this.#requireOrganization()
+      const parent = this.#db.prepare('SELECT id FROM project WHERE id = ? AND organizationId = ?').get(data.projectId, organizationId)
+      if (!parent) throw new Error('The selected project is unavailable.')
+      const { projectId, ...value } = data
+      if ('id' in data) {
+        const { id, version, ...activity } = data
+        const changed = this.#db.prepare(`
+          UPDATE activity SET data=?, version=version+1 WHERE id=? AND organizationId=? AND projectId=? AND version=?
+        `).run(JSON.stringify(activity), id, organizationId, projectId, version)
+        if (changed.changes !== 1) throw new Error('The activity changed. Refresh before saving.')
+        this.#audit(organizationId, 'Activity updated', data.title)
+      } else {
+        if (!this.#categories(organizationId).includes(data.category)) throw new Error('Choose a configured category.')
+        this.#db.prepare(`INSERT INTO activity (id, organizationId, projectId, data, version) VALUES (?, ?, ?, ?, 1)`)
+          .run(randomUUID(), organizationId, projectId, JSON.stringify(value))
+        this.#audit(organizationId, 'Activity created', data.title)
+      }
+    })
+    return this.snapshot()
+  }
+
+  addComment(input: unknown) {
+    const { id, text } = z.strictObject({ id: z.uuid(), text: z.string().trim().min(1).max(4000) }).parse(input)
+    this.#transaction(() => {
+      const org = this.#organization()
+      if (!org) throw new Error('Complete organization setup first.')
+      const activity = this.#db.prepare('SELECT data FROM activity WHERE id = ? AND organizationId = ?').get(id, org.id)
+      if (!activity) throw new Error('This activity is no longer available.')
+      const count = this.#db.prepare('SELECT count(*) AS count FROM activity_comment WHERE activityId = ?').get(id)
+      if (Number(count?.count) >= 500) throw new Error('This activity has reached its comment limit.')
+      this.#db.prepare('INSERT INTO activity_comment (activityId, author, text, at) VALUES (?, ?, ?, ?)')
+        .run(id, org.administrator, text, new Date().toISOString())
+      this.#audit(org.id, 'Activity comment added', JSON.parse(String(activity.data)).title)
+    })
+    return this.snapshot()
+  }
+
+  saveCategories(input: unknown) {
+    const labels = z.array(z.string().trim().min(1).max(120)).min(1).max(20).parse(input)
+    if (new Set(labels.map(label => label.toLocaleLowerCase())).size !== labels.length) throw new Error('Categories must be unique.')
+    this.#transaction(() => {
+      const org = this.#requireOrganization()
+      this.#db.prepare('DELETE FROM category WHERE organizationId = ?').run(org)
+      const insert = this.#db.prepare('INSERT INTO category (organizationId, label) VALUES (?, ?)')
+      for (const label of labels) insert.run(org, label)
+      this.#audit(org, 'Activity categories updated', labels.join(', '))
+    })
+    return this.snapshot()
+  }
+
+  #categories(organizationId: string) {
+    const saved = this.#db.prepare('SELECT label FROM category WHERE organizationId = ? ORDER BY rowid').all(organizationId)
+    return saved.length ? saved.map(row => String(row.label)) : initialCategories
   }
 
   #organization(): Organization | null {

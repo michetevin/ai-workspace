@@ -1,8 +1,26 @@
-const { app, dialog } = require('electron')
+const { app, dialog, webContents } = require('electron')
 const assert = require('node:assert/strict')
 const { mkdtempSync } = require('node:fs')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
+const { createServer } = require('node:http')
+
+let captured = ''
+const server = createServer((request, response) => {
+  if (request.method === 'POST' && request.url === '/api/chat') {
+    request.setEncoding('utf8')
+    request.on('data', part => { captured += part })
+    request.on('end', () => {
+      response.setHeader('Content-Type', 'application/json')
+      response.end(JSON.stringify({ message: { content: 'Test provider reply' } }))
+    })
+    return
+  }
+  response.setHeader('Content-Type', 'text/html')
+  response.end('<title>Workspace browser test</title><p>Local page</p>')
+})
+const listening = new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+server.unref()
 
 app.setPath('userData', mkdtempSync(join(tmpdir(), 'ai-workspace-smoke-')))
 function fail(error) {
@@ -44,6 +62,17 @@ app.once('browser-window-created', (_event, window) => {
       const snapshot = await run('window.workspace.snapshot()')
       assert.equal(snapshot.organization.name, 'Test Organization')
       assert.equal(snapshot.recent[0].action, 'Project created')
+      await listening
+      const endpoint = 'http://127.0.0.1:' + server.address().port
+      await run(`window.workspaceTools.saveProvider({provider:'Ollama',model:'mock',key:'',dailyRequests:2,outputTokens:100,endpoint:${JSON.stringify(endpoint)}})`)
+      assert.equal(await run(`window.workspaceTools.ask({prompt:'Help plan',projectId:${JSON.stringify(snapshot.projects[0].id)}})`), 'Test provider reply')
+      assert.match(captured, /Smoke test project/)
+      assert.doesNotMatch(captured, /admin@example\.test/)
+      await run(`window.workspaceTools.browser({operation:'navigate',url:${JSON.stringify(endpoint)}})`)
+      await waitFor("(async()=> (await window.workspaceTools.browser({operation:'state'})).tabs.some(tab=>tab.title==='Workspace browser test'))()")
+      const embedded = webContents.getAllWebContents().find(page => page.getURL().startsWith(endpoint))
+      assert.ok(embedded)
+      assert.equal(await embedded.executeJavaScript("typeof require === 'undefined' && typeof window.workspaceTools === 'undefined'"), true)
       clearTimeout(deadline)
       console.log('Electron workspace smoke test passed.')
       app.quit()

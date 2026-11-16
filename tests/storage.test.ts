@@ -54,11 +54,33 @@ test('opening a newer schema fails without rewriting it', () => {
   const file = join(directory, 'workspace.sqlite')
   try {
     const original = new DatabaseSync(file)
-    original.exec('PRAGMA user_version = 2')
+    original.exec('PRAGMA user_version = 999')
     original.close()
     assert.throws(() => new WorkspaceStore(file, '0.1.0'), /newer/)
     const verified = new DatabaseSync(file, { readOnly: true })
-    try { assert.equal(verified.prepare('PRAGMA user_version').get()?.user_version, 2) }
+    try { assert.equal(verified.prepare('PRAGMA user_version').get()?.user_version, 999) }
     finally { verified.close() }
   } finally { rmSync(directory, { recursive: true, force: true }) }
+})
+
+test('activities, category settings and comments survive a verified backup and reopen', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'ai-workspace-recovery-'))
+  const file = join(directory, 'workspace.sqlite')
+  const backup = join(directory, 'recovery.sqlite')
+  const source = new WorkspaceStore(file, '0.2.0')
+  try {
+    source.setup(organization)
+    const [parent] = source.addProject(project).projects
+    source.saveCategories(['Delivery'])
+    const [activity] = source.saveActivity({
+      projectId: parent.id, title: 'Draft agenda', description: '', status: 'Planned',
+      assignee: '', category: 'Delivery', deadline: '', link: '', checklist: [{ title: 'Prepare', complete: false }],
+    }).activities
+    source.addComment({ id: activity.id, text: 'First draft due this week.' })
+    source.backup(backup)
+    const restored = new WorkspaceStore(backup, '0.2.0')
+    try {
+      assert.deepEqual(restored.snapshot(), source.snapshot())
+    } finally { restored.close() }
+  } finally { source.close(); rmSync(directory, { recursive: true, force: true }) }
 })

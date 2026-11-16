@@ -1,0 +1,241 @@
+import { safeStorage } from 'electron'
+import { z } from 'zod'
+import { createHash } from 'node:crypto'
+import { projectInput, type ProjectInput } from '../domain/contracts.ts'
+import type { WorkspaceStore } from '../storage/workspace.ts'
+import { readJson, writeJson } from '../storage/json-file.ts'
+import { contentHash, documentName, fileLimit, nextSyncAction, sharedDocument, sharedProject, syncConfig, type SharedDocument, type SharedProject, type SyncStatus } from './contract.ts'
+
+const persistedSync = z.object({
+  endpoint: z.string(), team: z.string(), automatic: z.boolean(), encrypted: z.string(),
+  baseline: z.array(sharedProject).max(500),
+  conflicts: z.array(z.object({ local: projectInput, remote: sharedProject })).max(500),
+  lastSync: z.string().nullable(), error: z.string(),
+})
+type Saved = z.infer<typeof persistedSync>
+
+function target(url: string) {
+  const parsed = new URL(url)
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.hash || parsed.search) {
+    throw new Error('Use the HTTPS address of your team sync service.')
+  }
+  return parsed.href.replace(/\/$/, '')
+}
+
+export class ProjectSync {
+  busy = false
+  #next = 0
+  #failures = 0
+
+  constructor(private readonly path: string, private readonly store: WorkspaceStore) {}
+
+  status(): SyncStatus | null {
+    const saved = this.#load()
+    if (!saved) return null
+    const known = new Map(saved.baseline.map(item => [item.id, item]))
+    const pending = this.store.snapshot().projects.filter(({ id, version: _version, ...data }) =>
+      nextSyncAction(data, known.get(id), known.get(id)) === 'send' ||
+      nextSyncAction(data, known.get(id), known.get(id)) === 'conflict').length
+    return { endpoint: saved.endpoint, team: saved.team, automatic: saved.automatic, hasToken: Boolean(saved.encrypted),
+      lastSync: saved.lastSync, pending, conflicts: saved.conflicts, error: saved.error }
+  }
+
+  configure(raw: unknown) {
+    if (this.busy) throw new Error('Wait for the active sync.')
+    const { token, ...input } = syncConfig.parse(raw)
+    const endpoint = target(input.endpoint)
+    const previous = this.#load()
+    const sameTeam = previous?.endpoint === endpoint && previous.team === input.team
+    if (token && !safeStorage.isEncryptionAvailable()) throw new Error('Secure credential storage is unavailable.')
+    const encrypted = token ? safeStorage.encryptString(token).toString('base64') : sameTeam ? previous.encrypted : ''
+    if (!encrypted) throw new Error('Enter the member token for this workspace.')
+    writeJson(this.path, {
+      endpoint, team: input.team, automatic: input.automatic, encrypted,
+      baseline: sameTeam ? previous.baseline : [],
+      conflicts: sameTeam ? previous.conflicts : [],
+      lastSync: sameTeam ? previous.lastSync : null, error: '',
+    })
+    this.#next = Date.now() + 60_000
+    return this.status()
+  }
+
+  tick() {
+    if (this.busy || Date.now() < this.#next || !this.store.ready()) return
+    const saved = this.#load()
+    if (saved?.automatic) void this.run().catch(() => {})
+  }
+
+  async run() {
+    if (this.busy) throw new Error('A sync is already running.')
+    const saved = this.#load()
+    if (!saved) throw new Error('Add team connection details first.')
+    this.busy = true
+    try {
+      const projects = this.store.snapshot().projects
+      if (projects.length > 500) throw new Error('This service supports up to 500 shared projects per workspace.')
+      const remote = new Map((await this.#get(saved)).map(record => [record.id, record]))
+      const baseline = new Map(saved.baseline.map(record => [record.id, record]))
+      const local = new Map(projects.map(({ id, version: _version, ...data }) => [id, data]))
+      const ids = new Set([...local.keys(), ...remote.keys()])
+      if (ids.size > 500) throw new Error('Combining the local and team lists would exceed the 500-project limit.')
+      saved.conflicts = []
+      for (const id of ids) {
+        const draft = local.get(id)
+        let latest = remote.get(id)
+        const before = baseline.get(id)
+        const action = nextSyncAction(draft, latest, before)
+        if (action === 'missing') throw new Error('The team is missing a previously synced project. Check for a service restore.')
+        if (action === 'receive' && latest) this.store.applySharedProject(id, latest.data)
+        if (action === 'send' && draft) {
+          const response = await this.#put(saved, id, draft, latest?.revision ?? 0)
+          if (response.conflict) {
+            saved.conflicts.push({ local: draft, remote: response.record })
+            continue
+          }
+          latest = response.record
+        }
+        if (action === 'conflict' && latest && draft) {
+          saved.conflicts.push({ local: draft, remote: latest })
+          continue
+        }
+        if (latest) baseline.set(id, latest)
+      }
+      saved.baseline = Array.from(baseline.values())
+      saved.lastSync = new Date().toISOString()
+      saved.error = ''
+      this.#failures = 0
+      writeJson(this.path, saved)
+    } catch (error) {
+      this.#failures += 1
+      saved.error = error instanceof Error ? error.message : 'Sync could not connect.'
+      writeJson(this.path, saved)
+      throw error
+    } finally {
+      this.busy = false
+      this.#next = Date.now() + Math.min(300_000, 45_000 * 2 ** this.#failures)
+    }
+    return this.status()
+  }
+
+  async resolve(raw: unknown) {
+    const { id, use } = z.strictObject({ id: z.uuid(), use: z.enum(['local', 'remote']) }).parse(raw)
+    if (this.busy) throw new Error('Wait for the active sync.')
+    const saved = this.#load()
+    const conflict = saved?.conflicts.find(item => item.remote.id === id)
+    if (!saved || !conflict) throw new Error('Refresh and review the conflict again.')
+    this.busy = true
+    try {
+      const latest = (await this.#get(saved)).find(item => item.id === id)
+      if (!latest || latest.revision !== conflict.remote.revision) throw new Error('The shared project changed. Sync before resolving.')
+      let accepted = latest
+      if (use === 'local') {
+        const current = this.store.snapshot().projects.find(item => item.id === id)
+        if (!current) throw new Error('The local project is unavailable.')
+        const { id: _id, version: _version, ...draft } = current
+        if (JSON.stringify(draft) !== JSON.stringify(conflict.local)) throw new Error('The local project changed. Sync before resolving.')
+        const response = await this.#put(saved, id, draft, latest.revision)
+        if (response.conflict) throw new Error('The shared project changed. Sync before resolving.')
+        accepted = response.record
+      } else {
+        const current = this.store.snapshot().projects.find(item => item.id === id)
+        if (!current) throw new Error('The local project is unavailable.')
+        const { id: _id, version: _version, ...draft } = current
+        if (JSON.stringify(draft) !== JSON.stringify(conflict.local)) throw new Error('The local project changed. Sync before resolving.')
+        this.store.applySharedProject(id, latest.data)
+      }
+      saved.baseline = [...saved.baseline.filter(item => item.id !== id), accepted]
+      saved.conflicts = saved.conflicts.filter(item => item.remote.id !== id)
+      writeJson(this.path, saved)
+      return this.status()
+    } finally { this.busy = false }
+  }
+
+  #load() { const data = readJson(this.path); return data === undefined ? null : persistedSync.parse(data) }
+
+  async documents() {
+    const res = await this.#files('', 'GET')
+    return z.array(sharedDocument).max(1000).parse(JSON.parse((await responseBytes(res, 600_000)).toString('utf8')))
+  }
+
+  async shareFile(name: string, bytes: Buffer) {
+    documentName.parse(name)
+    if (!bytes.length || bytes.length > fileLimit) throw new Error('Choose a document under 20 MB.')
+    const hash = createHash('sha256').update(bytes).digest('hex')
+    const res = await this.#files('/' + hash, 'PUT', bytes, name)
+    const accepted = sharedDocument.parse(JSON.parse((await responseBytes(res, 20_000)).toString('utf8')))
+    if (accepted.hash !== hash || accepted.size !== bytes.length) throw new Error('The shared document checksum did not match.')
+    return accepted
+  }
+
+  async receiveFile(hash: string): Promise<{ metadata: SharedDocument; bytes: Buffer }> {
+    contentHash.parse(hash)
+    const metadata = (await this.documents()).find(item => item.hash === hash)
+    if (!metadata) throw new Error('The shared document is unavailable.')
+    const result = await this.#files('/' + hash, 'GET')
+    const bytes = await responseBytes(result, fileLimit)
+    if (bytes.length !== metadata.size || createHash('sha256').update(bytes).digest('hex') !== hash) {
+      throw new Error('The shared document checksum did not match.')
+    }
+    return { metadata, bytes }
+  }
+
+  async #files(path: string, method: 'GET' | 'PUT', bytes?: Buffer, name?: string) {
+    const saved = this.#load()
+    if (!saved) throw new Error('Connect a team first.')
+    const headers: Record<string, string> = {
+      authorization: 'Bearer ' + safeStorage.decryptString(Buffer.from(saved.encrypted, 'base64')),
+    }
+    if (name) headers['x-document-name'] = encodeURIComponent(name)
+    if (bytes) headers['content-type'] = 'application/octet-stream'
+    let response: Response
+    try {
+      response = await fetch(saved.endpoint + '/v1/' + saved.team + '/files' + path, {
+        method, headers, body: bytes ? new Uint8Array(bytes) : undefined, redirect: 'error', signal: AbortSignal.timeout(90_000),
+      })
+    } catch { throw new Error('Shared file storage is unavailable.') }
+    if (!response.ok) throw new Error('Shared file storage returned HTTP ' + response.status + '.')
+    return response
+  }
+
+  async #request(saved: Saved, path: string, method: 'GET' | 'PUT', data?: unknown) {
+    const token = safeStorage.decryptString(Buffer.from(saved.encrypted, 'base64'))
+    try {
+      return await fetch(saved.endpoint + '/v1/' + saved.team + '/projects' + path, {
+        method, redirect: 'error', signal: AbortSignal.timeout(15_000),
+        headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+        body: method === 'PUT' ? JSON.stringify(data) : undefined,
+      })
+    } catch { throw new Error('Team sync is unavailable. Local edits are still saved.') }
+  }
+
+  async #get(saved: Saved) {
+    const response = await this.#request(saved, '', 'GET')
+    if (!response.ok) throw new Error('Team sync returned HTTP ' + response.status + '.')
+    const body = await responseBytes(response, 4_000_000)
+    return z.array(sharedProject).max(500).parse(JSON.parse(body.toString('utf8')))
+  }
+
+  async #put(saved: Saved, id: string, data: ProjectInput, baseRevision: number) {
+    const response = await this.#request(saved, '/' + id, 'PUT', { data, baseRevision })
+    if (!response.ok && response.status !== 409) throw new Error('Team sync returned HTTP ' + response.status + '.')
+    const record = sharedProject.parse(JSON.parse((await responseBytes(response, 32_000)).toString('utf8')))
+    if (record.id !== id) throw new Error('The team returned an unexpected project ID.')
+    return { record, conflict: response.status === 409 }
+  }
+}
+
+async function responseBytes(response: Response, maximum: number) {
+  if (!response.body) throw new Error('The service returned an empty response.')
+  const reader = response.body.getReader()
+  const parts: Uint8Array[] = []
+  let length = 0
+  try {
+    for (;;) {
+      const next = await reader.read()
+      if (next.done) return Buffer.concat(parts, length)
+      length += next.value.byteLength
+      if (length > maximum) throw new Error('The team response exceeds the size limit.')
+      parts.push(next.value)
+    }
+  } finally { await reader.cancel().catch(() => {}) }
+}

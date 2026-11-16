@@ -1,7 +1,7 @@
 name: Windows build validation
 on:
   push:
-    branches: [main]
+    branches: [main, 'preview/**']
   pull_request:
   workflow_dispatch:
 
@@ -11,7 +11,7 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -24,3 +24,24 @@ jobs:
       - run: npm run build
       - run: npm run smoke
       - run: npm run package:windows
+      - name: Verify clean install and bundled runtimes
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          ./scripts/test-installed.ps1 -Installer ("release/AI Workspace Setup {0}.exe" -f $version)
+      - name: Generate installer checksum
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $file = Get-Item -LiteralPath ("release/AI Workspace Setup {0}.exe" -f $version)
+          ((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $file.Name) |
+            Set-Content -LiteralPath 'release/SHA256SUMS.txt' -Encoding ascii
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ai-workspace-windows-x64
+          path: |
+            release/AI Workspace Setup *.exe
+            release/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 21

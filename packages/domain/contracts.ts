@@ -28,11 +28,26 @@ export const projectEdit = projectInput.extend({
 export type ProjectInput = z.infer<typeof projectInput>
 export type Project = z.infer<typeof projectEdit>
 
+export const activityInput = z.strictObject({
+  projectId: z.uuid(), title, description: z.string().trim().max(6000),
+  category: title, assignee: z.string().trim().max(120),
+  status: z.enum(statuses), deadline: projectInput.shape.deadline,
+  link: z.union([z.string().max(2048).url().refine(value => /^https?:\/\//i.test(value)), z.literal('')]),
+  checklist: z.array(z.object({ title, complete: z.boolean() })).max(50),
+})
+export const activityEdit = activityInput.extend({ id: z.uuid(), version: z.int().positive() })
+export type ActivityInput = z.infer<typeof activityInput>
+export type ActivityEdit = z.infer<typeof activityEdit>
+export type Activity = ActivityEdit & { comments: Array<{ text: string; author: string; at: string }> }
+export const initialCategories = ['Communication', 'Accountability', 'Coordination']
+
 export type AuditEntry = { id: number; action: string; subject: string; occurredAt: string }
 export type Workspace = {
   version: string
   organization: Organization | null
   projects: Project[]
+  activities: Activity[]
+  categories: string[]
   recent: AuditEntry[]
 }
 
@@ -41,4 +56,7 @@ export interface WorkspaceApi {
   setup(input: Setup): Promise<Workspace>
   addProject(input: ProjectInput): Promise<Workspace>
   editProject(input: Project): Promise<Workspace>
+  saveActivity(input: ActivityInput | ActivityEdit): Promise<Workspace>
+  addComment(input: { id: string; text: string }): Promise<Workspace>
+  saveCategories(input: string[]): Promise<Workspace>
 }

@@ -4,6 +4,8 @@ The desktop distribution contains Electron and Chromium. Their notices ship as L
 
 The renderer bundles React, React DOM, and Scheduler. The workspace bundles Zod for validation. Their license texts appear below.
 
+The Windows companion versions and upstream source locations are recorded in `runtimes/windows-x64.json`. The LibreOffice administrative distribution preserves its included notices. The embeddable Python distribution and Pillow wheel retain their license files. The LGPL shared FFmpeg archive retains the upstream build's notices and library names. The electron-updater package and its dependencies retain their distributed notices. Review corresponding source and distribution obligations before a public release.
+
 ## react 19.3.1
 
 ~~~~text

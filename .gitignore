@@ -8,3 +8,10 @@ coverage/
 .env
 .env.*
 *.log
+runtimes/cache/
+runtimes/ready/
+runtimes/stage-*/
+runtimes/update-trust.json
+services/api/wrangler.toml
+.wrangler/
+__pycache__/
