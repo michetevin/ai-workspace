@@ -2,6 +2,9 @@ name = "ai-workspace-sync"
 main = "worker.ts"
 compatibility_date = "2026-11-16"
 
+# Set COLLABORA_EDITOR_URL to the HTTPS edit action returned by your Collabora
+# Online server's /hosting/discovery endpoint, without its query string.
+
 [[d1_databases]]
 binding = "DB"
 database_name = "ai-workspace-sync"

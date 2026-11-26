@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { SharedDocument, SyncInput, SyncStatus } from '../sync/contract.ts'
+import type { DocumentVersion, OfficeSession, ProjectDocument, SharedDocument, SyncInput, SyncStatus } from '../sync/contract.ts'
 import type { UpdateStatus } from '../updates/updates.ts'
 
 export const providers = ['OpenAI', 'Anthropic', 'Gemini', 'DeepSeek', 'Compatible', 'Ollama'] as const
@@ -60,6 +60,12 @@ export interface ToolApi {
   importOffice(): Promise<OfficeStatus | null>
   officeFiles(): Promise<OfficeStatus[]>
   openOffice(name: string): Promise<void>
+  createProjectOffice(input: { projectId: string; title: string; kind: 'document' | 'spreadsheet' | 'presentation'; publish: boolean }):
+    Promise<{ name: string; published: ProjectDocument | null; error?: string }>
+  projectDocuments(projectId: string): Promise<ProjectDocument[]>
+  publishDocument(projectId: string, id: string): Promise<ProjectDocument>
+  documentVersions(projectId: string, id: string): Promise<DocumentVersion[]>
+  documentSession(projectId: string, id: string): Promise<OfficeSession>
   officeVersion(name: string): Promise<OfficeStatus[]>
   exportPdf(name: string): Promise<boolean>
   shareOffice(id: string): Promise<SharedDocument>

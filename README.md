@@ -2,6 +2,8 @@
 
 AI Workspace is a Windows-first desktop workspace for organizations. Set up a local organization and its theme, organize projects and activities, and use the browser, office library, media tools, and optional assistant from the same workspace.
 
+The Chromium preview opens the workspace on New Tab and opens each selected project in a separate browser window. Project folders live in the workspace profile. From a project window, **Office** creates local OpenDocument files and opens published files in an editor tab when team editing is configured.
+
 ## Run locally
 
 Install Node.js 24 with npm on Windows x64. Run these commands from the repository root.
@@ -17,13 +19,15 @@ npm start
 
 The wizard asks for organization and administrator information and previews the workspace palette, appearance, and typeface. SQLite stores projects, activities, checklists, comments, and audit history locally. Office editing and media processing use local companion runtimes.
 
+For the Chromium preview, set `AIWS_CHROMIUM_EXECUTABLE` to the full path to an upstream Windows Chromium executable before running `npm start`. The workspace uses a dedicated Chromium profile. New Tab is provided by an unpacked extension that ships with the preview.
+
 ## Workspace tools
 
 - **Browser** opens websites in a dedicated Chromium session with tabs, history, bookmarks, and download confirmation.
 - **Office** imports local word-processing documents, spreadsheets, and presentations. Open a copy in LibreOffice, checkpoint a saved version, or export PDF.
 - **Media tools** creates batch copies with resizing, cropping, conversion, compression, contrast, and sharpness options. FFmpeg converts supported video and audio files to MP4 or WAV.
-- **Ask AI** accepts a provider account or a local Ollama endpoint. Configure the model and request limits, then choose whether to share the currently selected project's context.
-- **Team sync** connects to a configured Worker for project sync and explicit document sharing. Review competing project changes before selecting a version. Shared documents open as separate local copies.
+- **Ask AI** accepts a provider account or a local Ollama endpoint. Gemini is the initial provider selection. Choose a project to include its objective, activities, and excerpts from local text, Markdown, and CSV files.
+- **Team sync** connects to a configured Worker for project sync and document sharing. The Chromium preview opens collaborative spreadsheets, documents, and presentations with Collabora Online and displays their saved revisions.
 - **Settings → Updates** displays download and installation controls for signed-feed builds. It also exports verified SQLite backups.
 
 ## Build the Windows installer
@@ -33,6 +37,8 @@ npm run package:windows
 ```
 
 On success, the NSIS installer is written to `release/` with LibreOffice, Python, Pillow, and FFmpeg. Windows CI installs it in a disposable runner profile, checks the installed runtimes, and uploads the installer and SHA-256 checksum to the run. These are development builds with manual updates.
+
+To make a side-by-side Chromium preview installer, set `AIWS_CHROMIUM_DIR` to the Chromium distribution directory containing `chrome.exe` and `LICENSE.chromium.txt`. Set `AIWS_RUNTIMES_DIR` to the prepared Windows companion runtimes. Run `npm run package:chromium-preview`. The preview has its own workspace profile and package identity.
 
 ## Project documentation
 

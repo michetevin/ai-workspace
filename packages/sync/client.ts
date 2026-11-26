@@ -4,7 +4,10 @@ import { createHash } from 'node:crypto'
 import { projectInput, type ProjectInput } from '../domain/contracts.ts'
 import type { WorkspaceStore } from '../storage/workspace.ts'
 import { readJson, writeJson } from '../storage/json-file.ts'
-import { contentHash, documentName, fileLimit, nextSyncAction, sharedDocument, sharedProject, syncConfig, type SharedDocument, type SharedProject, type SyncStatus } from './contract.ts'
+import {
+  contentHash, documentName, documentVersion, fileLimit, nextSyncAction, officeSession, projectDocument,
+  sharedDocument, sharedProject, syncConfig, type SharedDocument, type SharedProject, type SyncStatus,
+} from './contract.ts'
 
 const persistedSync = z.object({
   endpoint: z.string(), team: z.string(), automatic: z.boolean(), encrypted: z.string(),
@@ -153,7 +156,7 @@ export class ProjectSync {
   #load() { const data = readJson(this.path); return data === undefined ? null : persistedSync.parse(data) }
 
   async documents() {
-    const res = await this.#files('', 'GET')
+    const res = await this.#files('/files', 'GET')
     return z.array(sharedDocument).max(1000).parse(JSON.parse((await responseBytes(res, 600_000)).toString('utf8')))
   }
 
@@ -161,7 +164,7 @@ export class ProjectSync {
     documentName.parse(name)
     if (!bytes.length || bytes.length > fileLimit) throw new Error('Choose a document under 20 MB.')
     const hash = createHash('sha256').update(bytes).digest('hex')
-    const res = await this.#files('/' + hash, 'PUT', bytes, name)
+    const res = await this.#files('/files/' + hash, 'PUT', bytes, name)
     const accepted = sharedDocument.parse(JSON.parse((await responseBytes(res, 20_000)).toString('utf8')))
     if (accepted.hash !== hash || accepted.size !== bytes.length) throw new Error('The shared document checksum did not match.')
     return accepted
@@ -171,7 +174,7 @@ export class ProjectSync {
     contentHash.parse(hash)
     const metadata = (await this.documents()).find(item => item.hash === hash)
     if (!metadata) throw new Error('The shared document is unavailable.')
-    const result = await this.#files('/' + hash, 'GET')
+    const result = await this.#files('/files/' + hash, 'GET')
     const bytes = await responseBytes(result, fileLimit)
     if (bytes.length !== metadata.size || createHash('sha256').update(bytes).digest('hex') !== hash) {
       throw new Error('The shared document checksum did not match.')
@@ -179,7 +182,27 @@ export class ProjectSync {
     return { metadata, bytes }
   }
 
-  async #files(path: string, method: 'GET' | 'PUT', bytes?: Buffer, name?: string) {
+  async projectDocuments(project: string) {
+    const res = await this.#files('/collaboration/' + project, 'GET')
+    return z.array(projectDocument).max(200).parse(JSON.parse((await responseBytes(res, 300_000)).toString('utf8')))
+  }
+
+  async publishDocument(project: string, name: string, bytes: Buffer) {
+    const res = await this.#files('/collaboration/' + project, 'POST', bytes, name)
+    return projectDocument.parse(JSON.parse((await responseBytes(res, 20_000)).toString('utf8')))
+  }
+
+  async documentVersions(project: string, id: string) {
+    const res = await this.#files('/collaboration/' + project + '/' + id + '/versions', 'GET')
+    return z.array(documentVersion).max(100).parse(JSON.parse((await responseBytes(res, 200_000)).toString('utf8')))
+  }
+
+  async documentSession(project: string, id: string) {
+    const res = await this.#files('/collaboration/' + project + '/' + id + '/session', 'POST')
+    return officeSession.parse(JSON.parse((await responseBytes(res, 20_000)).toString('utf8')))
+  }
+
+  async #files(path: string, method: 'GET' | 'PUT' | 'POST', bytes?: Buffer, name?: string) {
     const saved = this.#load()
     if (!saved) throw new Error('Connect a team first.')
     const headers: Record<string, string> = {
@@ -189,11 +212,15 @@ export class ProjectSync {
     if (bytes) headers['content-type'] = 'application/octet-stream'
     let response: Response
     try {
-      response = await fetch(saved.endpoint + '/v1/' + saved.team + '/files' + path, {
+      response = await fetch(saved.endpoint + '/v1/' + saved.team + path, {
         method, headers, body: bytes ? new Uint8Array(bytes) : undefined, redirect: 'error', signal: AbortSignal.timeout(90_000),
       })
     } catch { throw new Error('Shared file storage is unavailable.') }
-    if (!response.ok) throw new Error('Shared file storage returned HTTP ' + response.status + '.')
+    if (!response.ok) {
+      const data = await responseBytes(response, 4000).then(body => JSON.parse(body.toString('utf8'))).catch(() => null)
+      const parsed = z.object({ error: z.string().max(200) }).safeParse(data)
+      throw new Error(parsed.success ? parsed.data.error : 'Shared file storage returned HTTP ' + response.status + '.')
+    }
     return response
   }
 

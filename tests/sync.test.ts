@@ -88,3 +88,64 @@ test('worker verifies and isolates immutable shared documents', async () => {
     assert.equal(objects.size, 1)
   } finally { db.close() }
 })
+
+test('collaborative documents retain versions and recheck session membership', async () => {
+  const db = new DatabaseSync(':memory:')
+  try {
+    db.exec(readFileSync(new URL('../services/api/schema.sql', import.meta.url), 'utf8'))
+    const writer = 'd'.repeat(44)
+    const viewer = 'e'.repeat(44)
+    const hash = (value: string) => createHash('sha256').update(value).digest('hex')
+    const addMember = db.prepare('INSERT INTO member VALUES (?,?,?)')
+    addMember.run('test-team', hash(writer), 'write')
+    addMember.run('test-team', hash(viewer), 'read')
+    const project = randomUUID()
+    db.prepare('INSERT INTO shared_project VALUES (?,?,?,?)').run('test-team', project, 1, JSON.stringify(planned))
+    const data = new Map<string, Uint8Array>()
+    const env: Environment = {
+      COLLABORA_EDITOR_URL: 'https://office.test/browser/current/cool.html',
+      DB: { prepare: sql => adapter(db.prepare(sql)) },
+      FILES: {
+        put: async (key, bytes) => { if (!data.has(key)) data.set(key, bytes) },
+        get: async key => {
+          const bytes = data.get(key)
+          return bytes ? { body: new ReadableStream({ start(controller) { controller.enqueue(bytes); controller.close() } }) } : null
+        },
+      },
+    }
+    const base = 'https://sync.test/v1/test-team/collaboration/' + project
+    const file = (value: number) => new Uint8Array([0x50, 0x4b, 3, 4, value])
+    const call = (url: string, member: string, method = 'GET', body?: Uint8Array<ArrayBuffer>) =>
+      worker.fetch(new Request(url, {
+        method, body, headers: { authorization: 'Bearer ' + member, 'x-document-name': 'plan.ods' },
+      }), env)
+    assert.equal((await call(base, viewer, 'POST', file(1))).status, 403)
+    const created = await call(base, writer, 'POST', file(1))
+    assert.equal(created.status, 201)
+    const { id } = await created.json() as { id: string }
+    const session = async (member: string) => {
+      const reply = await call(base + '/' + id + '/session', member, 'POST')
+      assert.equal(reply.status, 200)
+      return (await reply.json() as { token: string }).token
+    }
+    const first = await session(writer)
+    const second = await session(writer)
+    const readOnly = await session(viewer)
+    const office = (token: string, contents: boolean, body?: Uint8Array<ArrayBuffer>) =>
+      worker.fetch(new Request('https://sync.test/wopi/files/' + id + (contents ? '/contents' : '') +
+        '?access_token=' + token, { method: body ? 'POST' : 'GET', body, headers: { 'x-wopi-override': 'PUT' } }), env)
+
+    assert.equal((await office('bad-token', false)).status, 401)
+    const fileInfo = await (await office(readOnly, false)).json() as { UserCanWrite: boolean }
+    assert.equal(fileInfo.UserCanWrite, false)
+    assert.equal((await office(readOnly, true, file(2))).status, 403)
+    assert.equal((await office(first, true, file(2))).status, 200)
+    assert.equal((await office(second, true, file(3))).status, 409)
+    const saved = new Uint8Array(await (await office(first, true)).arrayBuffer())
+    assert.deepEqual(saved, file(2))
+    const versions = await (await call(base + '/' + id + '/versions', viewer)).json() as Array<{ revision: number }>
+    assert.deepEqual(versions.map(item => item.revision), [2, 1])
+    db.prepare('DELETE FROM member WHERE token_hash=?').run(hash(viewer))
+    assert.equal((await office(readOnly, true)).status, 401)
+  } finally { db.close() }
+})

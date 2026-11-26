@@ -58,5 +58,6 @@ export interface WorkspaceApi {
   editProject(input: Project): Promise<Workspace>
   saveActivity(input: ActivityInput | ActivityEdit): Promise<Workspace>
   addComment(input: { id: string; text: string }): Promise<Workspace>
+  openProjectFolder(id: string): Promise<void>
   saveCategories(input: string[]): Promise<Workspace>
 }

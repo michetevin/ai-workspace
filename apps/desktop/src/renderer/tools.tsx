@@ -101,12 +101,15 @@ export function BrowserPage() {
   </main>
 }
 
-export function OfficePage() {
+export function OfficePage({ projectId }: { projectId?: string }) {
   const [ready, setReady] = useState(false)
   const [files, setFiles] = useState<OfficeStatus[]>([])
   const [connected, setConnected] = useState(false)
   const [shared, setShared] = useState<SharedDocument[]>([])
   const [notice, setNotice] = useState('')
+  const [documents, setDocuments] = useState<Awaited<ReturnType<ToolApi['projectDocuments']>>>([])
+  const [history, setHistory] = useState<{ id: string; entries: Awaited<ReturnType<ToolApi['documentVersions']>> }>()
+  const openTab = window.officeTab
   const { run, busy, error } = useJob()
   async function reload() { setFiles(await tools.officeFiles()) }
   useEffect(() => { void run(async () => {
@@ -118,6 +121,34 @@ export function OfficePage() {
     <div className="section-title"><h1>Office library</h1>
       <button disabled={busy || !ready} onClick={() => void run(async () => { if (await tools.importOffice()) await reload() })}>Import document</button>
     </div>
+    {projectId && <form className="panel" onSubmit={event => {
+      event.preventDefault()
+      const form = event.currentTarget
+      const data = new FormData(form)
+      const title = String(data.get('title'))
+      const kind = String(data.get('kind')) as 'document' | 'spreadsheet' | 'presentation'
+      void run(async () => {
+        const file = await tools.createProjectOffice({ projectId, title, kind, publish: data.has('publish') })
+        setNotice(file.name + ' saved to the local project folder.' + (file.error ? ' ' + file.error : ''))
+        form.reset()
+        if (file.published && openTab) {
+          const published = file.published
+          setDocuments(current => [...current, published])
+          await openTab(await tools.documentSession(projectId, published.id))
+        }
+      })
+    }}>
+      <h2>New project file</h2>
+      <div className="form-grid">
+        <label>File name<input name="title" required maxLength={90} placeholder="Quarterly plan" /></label>
+        <label>Format<select name="kind" defaultValue="spreadsheet">
+          <option value="spreadsheet">Spreadsheet</option><option value="document">Document</option>
+          <option value="presentation">Presentation</option>
+        </select></label>
+      </div>
+      {connected && openTab && <label className="inline-check"><input name="publish" type="checkbox" />Share with the project team and open in a tab</label>}
+      <div className="actions"><button disabled={busy}>Create file</button></div>
+    </form>}
     {!ready && <p>The bundled LibreOffice runtime is required.</p>}
     {files.length === 0 && <p className="empty">Import a document, spreadsheet, or presentation.</p>}
     <ul className="project-list">{files.map(file => <li className="panel" key={file.id}>
@@ -126,12 +157,38 @@ export function OfficePage() {
         <button disabled={!ready || busy} onClick={() => void run(async () => { await tools.openOffice(file.id); await reload() })}>Edit in LibreOffice</button>
         <button className="secondary" disabled={busy} onClick={() => void run(async () => { setFiles(await tools.officeVersion(file.id)); setNotice('Document version saved.') })}>Save a version</button>
         <button className="secondary" disabled={!ready || busy} onClick={() => void run(async () => { if (await tools.exportPdf(file.id)) setNotice('PDF exported.') })}>Export PDF</button>
+        {connected && projectId && openTab && /\.(?:ods|xlsx|odt|docx|odp|pptx)$/i.test(file.name) &&
+          <button className="secondary" disabled={busy} onClick={() => void run(async () => {
+            const doc = await tools.publishDocument(projectId, file.id)
+            setDocuments(current => [...current, doc])
+            setNotice('Document available to the project team.')
+          })}>Publish to project</button>}
         {connected && <button className="secondary" disabled={busy} onClick={() => void run(async () => {
           await tools.shareOffice(file.id)
           setNotice('A version of this file was shared with your team.')
         })}>Share current version</button>}
       </div>
     </li>)}</ul>
+    {connected && projectId && openTab && <section className="panel activity-editor">
+      <h2>Collaborative documents</h2>
+      <button className="secondary" disabled={busy} onClick={() => void run(async () => {
+        setDocuments(await tools.projectDocuments(projectId))
+      })}>Refresh project documents</button>
+      <ul className="project-list">{documents.map(file => <li key={file.id} className="panel">
+        <h3>{file.name}</h3>
+        <div className="tool-actions">
+          <button disabled={busy} onClick={() => void run(async () => {
+            await openTab(await tools.documentSession(projectId, file.id))
+          })}>Open editor tab</button>
+          <button className="secondary" disabled={busy} onClick={() => void run(async () => {
+            setHistory({ id: file.id, entries: await tools.documentVersions(projectId, file.id) })
+          })}>Version history</button>
+        </div>
+        {history?.id === file.id && <ul>{history.entries.map(version => <li key={version.revision}>
+          {version.revision} · {version.savedBy} · {new Date(version.savedAt).toLocaleString()}
+        </li>)}</ul>}
+      </li>)}</ul>
+    </section>}
     {connected && <section className="panel activity-editor">
       <h2>Team document versions</h2>
       <p>Shared files are saved as separate local copies.</p>
@@ -200,14 +257,14 @@ export function MediaPage() {
   </main>
 }
 
-const initialProvider: ProviderInput = { provider: 'OpenAI', endpoint: '', model: '', key: '', dailyRequests: 20, outputTokens: 1024 }
+const initialProvider: ProviderInput = { provider: 'Gemini', endpoint: '', model: '', key: '', dailyRequests: 20, outputTokens: 1024 }
 
-export function AssistantPage({ projects }: { projects: Project[] }) {
+export function AssistantPage({ projects, initialProjectId }: { projects: Project[]; initialProjectId?: string }) {
   const [settings, setSettings] = useState(initialProvider)
   const [configured, setConfigured] = useState(false)
   const [hasKey, setHasKey] = useState(false)
   const [prompt, setPrompt] = useState('')
-  const [projectId, setProjectId] = useState('')
+  const [projectId, setProjectId] = useState(initialProjectId ?? '')
   const [answer, setAnswer] = useState('')
   const [notice, setNotice] = useState('')
   const { run, busy, error } = useJob()

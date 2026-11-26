@@ -1,0 +1,43 @@
+import { workspaceApi, toolApi } from '../shared/bridge.ts'
+import type { OfficeSession } from '../../../../packages/sync/contract.ts'
+
+declare const chrome: {
+  windows?: { create(options: { url: string }): void }
+  runtime?: { id: string }
+  tabs: { create(options: { url: string }): Promise<unknown> }
+  storage: { session: { set(entries: Record<string, OfficeSession>): Promise<void> } }
+}
+
+if (globalThis.location.protocol === 'chrome-extension:') {
+  const connection = fetch('/connection.json', { cache: 'no-store' }).then(response => {
+    if (!response.ok) throw new Error('Restart AI Workspace to reconnect to your local projects.')
+    return response.json() as Promise<{ url: string; token: string }>
+  })
+  const invoke = async <T>(channel: string, input?: unknown): Promise<T> => {
+    const { url, token } = await connection
+    let response: Response
+    try {
+      response = await fetch(url, {
+        method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ channel, input }), redirect: 'error', credentials: 'omit',
+      })
+    } catch {
+      throw new Error('Restart AI Workspace to reconnect to your local projects.')
+    }
+    const body = await response.json()
+    if (!response.ok) throw new Error(body.error ?? 'The workspace operation failed.')
+    return body.result as T
+  }
+  window.workspace = workspaceApi(invoke)
+  window.workspaceTools = toolApi(invoke, () => () => {})
+  window.projectWindow = id => {
+    const url = 'chrome-extension://' + chrome.runtime?.id + '/index.html?project=' + encodeURIComponent(id)
+    if (chrome.windows) chrome.windows.create({ url })
+    else window.open(url, '_blank', 'noopener')
+  }
+  window.officeTab = async session => {
+    const id = crypto.randomUUID()
+    await chrome.storage.session.set({ [id]: session })
+    await chrome.tabs.create({ url: '/office.html?session=' + id })
+  }
+}

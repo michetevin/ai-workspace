@@ -19,6 +19,16 @@ export const sharedDocument = z.strictObject({
   addedAt: z.iso.datetime(),
 })
 export type SharedDocument = z.infer<typeof sharedDocument>
+export const documentVersion = z.strictObject({
+  revision: z.int().positive(), size: z.int().min(1).max(fileLimit), savedAt: z.iso.datetime(), savedBy: z.string(),
+})
+export const projectDocument = documentVersion.extend({ id: z.uuid(), name: documentName })
+export const officeSession = z.strictObject({
+  action: z.url({ protocol: /^https$/ }), token: z.string().regex(/^[a-f0-9]{64}$/), expires: z.int().positive(),
+})
+export type DocumentVersion = z.infer<typeof documentVersion>
+export type ProjectDocument = z.infer<typeof projectDocument>
+export type OfficeSession = z.infer<typeof officeSession>
 export type SyncInput = z.infer<typeof syncConfig>
 export type ProjectConflict = { local: ProjectInput; remote: SharedProject }
 export type SyncStatus = {

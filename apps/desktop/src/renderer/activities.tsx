@@ -8,8 +8,10 @@ function fields(activity: Activity): ActivityEdit {
   return edit
 }
 
-export function ActivitiesPage({ data, onChange }: { data: Workspace; onChange: (next: Workspace) => void }) {
-  const [projectId, setProjectId] = useState(data.projects[0]?.id ?? '')
+export function ActivitiesPage({ data, onChange, initialProjectId, openOffice }: {
+  data: Workspace; onChange: (next: Workspace) => void; initialProjectId?: string; openOffice?: () => void
+}) {
+  const [projectId, setProjectId] = useState(initialProjectId ?? data.projects[0]?.id ?? '')
   const [edited, setEdited] = useState<Activity | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -61,6 +63,7 @@ export function ActivitiesPage({ data, onChange }: { data: Workspace; onChange: 
             }} />{item.title}</label>
         </li>)}</ul>
         <button className="secondary" disabled={busy} onClick={() => setEdited(task)}>Edit activity</button>
+        {openOffice && task.projectId === initialProjectId && <button className="secondary" onClick={openOffice}>Open project office</button>}
         <details>
           <summary>Comments ({task.comments.length})</summary>
           {task.comments.map((comment, i) => <p key={i}><strong>{comment.author}</strong> · {comment.text}</p>)}

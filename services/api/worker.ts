@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { contentHash, documentName, fileLimit, sharedDocument, sharedProject, writeProject } from '../../packages/sync/contract.ts'
+import { collaboration, editorAvailable, officeRequest, sha256 } from './office.ts'
 
 export interface Statement {
   bind(...args: Array<string | number>): Statement
@@ -7,6 +8,7 @@ export interface Statement {
   all<T>(): Promise<{ results: T[] }>
 }
 export interface Environment {
+  COLLABORA_EDITOR_URL?: string
   DB: { prepare(sql: string): Statement }
   FILES?: {
     get(key: string): Promise<{ body: ReadableStream<Uint8Array> } | null>
@@ -22,15 +24,30 @@ const record = (row: Row) => sharedProject.parse({ ...row, data: JSON.parse(row.
 async function authorize(request: Request, env: Environment, team: string) {
   const match = request.headers.get('authorization')?.match(/^Bearer ([a-zA-Z0-9_-]{40,128})$/)
   if (!match) return null
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(match[1]))
-  const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
-  return env.DB.prepare('SELECT role FROM member WHERE team=? AND token_hash=?').bind(team, hash)
+  const hash = await sha256(new TextEncoder().encode(match[1]))
+  const member = await env.DB.prepare('SELECT role FROM member WHERE team=? AND token_hash=?').bind(team, hash)
     .first<{ role: 'read' | 'write' }>()
+  return member && { ...member, hash }
 }
 
 export default {
   async fetch(request: Request, env: Environment) {
-    const route = /^\/v1\/([a-z0-9][a-z0-9-]{1,63})\/(projects|files)(?:\/([0-9a-f-]{36,64}))?$/.exec(new URL(request.url).pathname)
+    const path = new URL(request.url).pathname
+    const office = /^\/wopi\/files\/([0-9a-f-]{36})(\/contents)?$/.exec(path)
+    const projectFiles = /^\/v1\/([a-z0-9][a-z0-9-]{1,63})\/collaboration\/([0-9a-f-]{36})(?:\/([0-9a-f-]{36})(?:\/(versions|session))?)?$/.exec(path)
+    const route = /^\/v1\/([a-z0-9][a-z0-9-]{1,63})\/(projects|files)(?:\/([0-9a-f-]{36,64}))?$/.exec(path)
+    if (office || projectFiles) {
+      try {
+        if (!editorAvailable(env)) return protectedJson({ error: 'The collaborative editor is unavailable.' }, 503)
+        if (office) return await officeRequest(request, env, office[1], Boolean(office[2]))
+        const [, team, project, id, action] = projectFiles!
+        const member = await authorize(request, env, team)
+        if (!member) return protectedJson({ error: 'Unauthorized.' }, 401)
+        return await collaboration(request, env, { team, project, id, action, member })
+      } catch {
+        return protectedJson({ error: 'Collaborative storage is unavailable.' }, 503)
+      }
+    }
     if (!route) return protectedJson({ error: 'Route unavailable.' }, 404)
     const [, team, resource, id] = route
     try {
@@ -114,7 +131,7 @@ async function documents(request: Request, env: Environment, team: string, role:
   return protectedJson(sharedDocument.parse(await find()))
 }
 
-async function readFile(request: Request) {
+export async function readFile(request: Request) {
   if (!request.body || Number(request.headers.get('content-length')) > fileLimit) return null
   const reader = request.body.getReader()
   const chunks: Uint8Array[] = []

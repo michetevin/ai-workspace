@@ -17,7 +17,7 @@ await Promise.all([
     format: 'cjs',
   }),
   build({
-    entryPoints: [desktop + '/renderer/workspace.tsx'],
+    entryPoints: ['workspace.tsx', 'chromium-bridge.ts', 'office-tab.ts'].map(file => desktop + '/renderer/' + file),
     outdir: 'dist/ui',
     bundle: true,
     platform: 'browser',
@@ -26,4 +26,6 @@ await Promise.all([
     minify: true,
   }),
   copyFile(desktop + '/renderer/index.html', 'dist/ui/index.html'),
+  copyFile(desktop + '/renderer/office.html', 'dist/ui/office.html'),
+  copyFile(desktop + '/renderer/startup.js', 'dist/ui/startup.js'),
 ])

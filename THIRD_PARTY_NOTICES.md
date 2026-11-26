@@ -1,5 +1,7 @@
 # Third-party notices
 
+The optional Chromium preview includes a separate upstream Chromium distribution. Its license ships in `resources/chromium/LICENSE.chromium.txt` and component credits are available at `chrome://credits`.
+
 The desktop distribution contains Electron and Chromium. Their notices ship as LICENSE.electron.txt and LICENSES.chromium.html in the Windows application directory.
 
 The renderer bundles React, React DOM, and Scheduler. The workspace bundles Zod for validation. Their license texts appear below.

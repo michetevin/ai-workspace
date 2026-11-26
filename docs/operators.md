@@ -14,6 +14,16 @@ Each member receives a random 32-byte base64url token through a private channel.
 
 Local project edits stay in SQLite during outages. Sync compares each local project and team revision to the last verified baseline, retries with backoff, and stops on competing edits. Office sharing is explicit and copies are imported independently. Activity records and comments are local in this milestone.
 
+### Collaborative Office tabs
+
+Apply `schema.sql` to the team's D1 database before upgrading the Worker. The statements add the project document, revision, and editor-session tables. Retain the existing database and R2 bindings.
+
+Host Collabora Online on HTTPS and allow requests to the Worker's HTTPS origin in Collabora's WOPI host configuration. Set the Worker's `COLLABORA_EDITOR_URL` variable to the HTTPS edit URL from Collabora's `/hosting/discovery`, without the query string. The current integration expects an action at `/browser/<build>/cool.html`. Update the action URL after a Collabora upgrade.
+
+Sync a project before publishing a document in the Chromium preview. Each tab gets a time-limited token for its document. The Worker checks the member's current team role on each WOPI request. Document bytes are stored in immutable R2 objects. D1 records the current version and save history in one transaction. Give all participants the same editor service and validate concurrent editing from two separate member sessions before enabling it for a team.
+
+Keep a ZIP-compatible local copy of work that has yet to be published. Saving a shared editor tab creates a server-side version. Local project files and the older snapshot sharing flow have independent copies.
+
 ## Development installers and updates
 
 Run `npm run package:windows` on Windows x64. It verifies every companion download with the SHA-256 value in `runtimes/windows-x64.json`. The CI installer is private to the repository's Actions run and can be installed manually.
