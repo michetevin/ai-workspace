@@ -38,7 +38,27 @@ export const activityInput = z.strictObject({
 export const activityEdit = activityInput.extend({ id: z.uuid(), version: z.int().positive() })
 export type ActivityInput = z.infer<typeof activityInput>
 export type ActivityEdit = z.infer<typeof activityEdit>
-export type Activity = ActivityEdit & { comments: Array<{ text: string; author: string; at: string }> }
+export const officeKind = z.enum(['spreadsheet', 'document', 'presentation'])
+export type OfficeKind = z.infer<typeof officeKind>
+export const activityFileName = z.string().min(5).max(170)
+  .regex(/^[^<>:"/\\|?*\x00-\x1f]+\.(?:ods|odt|odp|xlsx|docx|pptx)$/i)
+  .refine(value => !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(value))
+export const activityFile = z.strictObject({ kind: officeKind, name: activityFileName })
+export const activityFileTarget = z.strictObject({ projectId: z.uuid(), id: z.uuid() })
+export const newFileActivity = z.discriminatedUnion('mode', [
+  z.strictObject({ mode: z.literal('create'), projectId: z.uuid(), title, kind: officeKind }),
+  z.strictObject({ mode: z.literal('import'), projectId: z.uuid() }),
+])
+export const activityFileLimit = 20 * 1024 * 1024
+export const activityFileWrite = activityFileTarget.extend({
+  revision: z.string().regex(/^[a-f0-9]{64}$/),
+  content: z.string().min(1).max(Math.ceil(activityFileLimit / 3) * 4),
+})
+export type NewFileActivity = z.infer<typeof newFileActivity>
+export type ActivityFile = z.infer<typeof activityFile>
+export type ActivityFileTarget = z.infer<typeof activityFileTarget>
+export type ActivityFileWrite = z.infer<typeof activityFileWrite>
+export type Activity = ActivityEdit & { file?: ActivityFile; comments: Array<{ text: string; author: string; at: string }> }
 export const initialCategories = ['Communication', 'Accountability', 'Coordination']
 
 export type AuditEntry = { id: number; action: string; subject: string; occurredAt: string }
@@ -57,6 +77,9 @@ export interface WorkspaceApi {
   addProject(input: ProjectInput): Promise<Workspace>
   editProject(input: Project): Promise<Workspace>
   saveActivity(input: ActivityInput | ActivityEdit): Promise<Workspace>
+  createFileActivity(input: NewFileActivity): Promise<{ id: string; data: Workspace } | null>
+  readActivityFile(input: ActivityFileTarget): Promise<{ name: string; content: string; revision: string }>
+  writeActivityFile(input: ActivityFileWrite): Promise<{ revision: string }>
   addComment(input: { id: string; text: string }): Promise<Workspace>
   openProjectFolder(id: string): Promise<void>
   saveCategories(input: string[]): Promise<Workspace>

@@ -1,7 +1,8 @@
 import { app, BrowserWindow, dialog, ipcMain, protocol, shell } from 'electron'
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, writeFile, lstat, unlink } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, extname, join } from 'node:path'
+import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { WorkspaceStore } from '../../../../packages/storage/workspace.ts'
 import { WorkspaceBrowser } from '../../../../packages/browser/browser.ts'
@@ -15,6 +16,9 @@ import { DesktopUpdates } from '../../../../packages/updates/updates.ts'
 import { ProjectFolders } from '../../../../packages/storage/project-folder.ts'
 import { launchChromium } from './chromium.ts'
 import { blankOffice } from '../../../../packages/office/blank.ts'
+import {
+  activityFile, activityFileLimit, activityFileTarget, activityFileWrite, newFileActivity, type OfficeKind,
+} from '../../../../packages/domain/contracts.ts'
 
 const origin = 'workspace://desktop'
 const entry = origin + '/index.html'
@@ -33,6 +37,7 @@ const packagedChromium = join(process.resourcesPath, 'chromium', 'chrome.exe')
 const chromiumExecutable = app.isPackaged
   ? (existsSync(packagedChromium) ? packagedChromium : undefined)
   : process.env.AIWS_CHROMIUM_EXECUTABLE
+const zetaRuntime = app.isPackaged ? join(process.resourcesPath, 'zeta-office') : process.env.AIWS_ZETA_DIR
 app.setName(chromiumExecutable && app.isPackaged ? 'AI Workspace Chromium Preview' : 'AI Workspace')
 app.setAppUserModelId(chromiumExecutable && app.isPackaged ? 'org.aiworkspace.chromium.preview' : 'org.aiworkspace.desktop')
 if (!app.isPackaged && process.env.AIWS_TEST_PROFILE) app.setPath('userData', process.env.AIWS_TEST_PROFILE)
@@ -107,6 +112,15 @@ if (!app.requestSingleInstanceLock()) {
     app.once('before-quit', () => clearInterval(syncTimer))
     const askInput = z.strictObject({ prompt: z.string().trim().min(1).max(12_000), projectId: z.uuid().optional() })
     const documentInput = z.strictObject({ projectId: z.uuid(), id: z.uuid() })
+    const officeFormats: Record<string, OfficeKind> = {
+      ods: 'spreadsheet', xlsx: 'spreadsheet', odt: 'document', docx: 'document', odp: 'presentation', pptx: 'presentation',
+    }
+    function validateArchive(bytes: Buffer) {
+      if (bytes.length < 4 || bytes.length > activityFileLimit || bytes.readUInt32LE(0) !== 0x04034b50) {
+        throw new Error('Choose an OpenDocument or Office file under 20 MB.')
+      }
+      return bytes
+    }
     const handlers = {
       'workspace:snapshot': () => store.snapshot(),
       'workspace:setup': (input: unknown) => store.setup(input),
@@ -123,6 +137,55 @@ if (!app.requestSingleInstanceLock()) {
         return store.editProject(input)
       },
       'workspace:activity-save': (input: unknown) => store.saveActivity(input),
+      'workspace:activity-file-create': async (input: unknown) => {
+        const request = newFileActivity.parse(input)
+        const snapshot = store.snapshot()
+        if (!snapshot.projects.some(project => project.id === request.projectId)) throw new Error('The selected project is unavailable.')
+        let title: string
+        let file: z.infer<typeof activityFile>
+        let bytes: Buffer
+        if (request.mode === 'import') {
+          const { canceled, filePaths } = await dialog.showOpenDialog({
+            title: 'Add an existing file as an activity',
+            properties: ['openFile'],
+            filters: [{ name: 'Documents, spreadsheets, and presentations', extensions: Object.keys(officeFormats) }],
+          })
+          if (canceled || !filePaths[0]) return null
+          const source = filePaths[0]
+          const info = await lstat(source)
+          if (!info.isFile() || info.size > activityFileLimit) throw new Error('Choose a local office file under 20 MB.')
+          const extension = extname(source)
+          file = activityFile.parse({ kind: officeFormats[extension.slice(1).toLowerCase()], name: basename(source) })
+          title = basename(source, extension).slice(0, 120)
+          bytes = validateArchive(await readFile(source))
+        } else {
+          title = request.title
+          const template = blankOffice(request.kind)
+          const stem = title.replace(/[<>:"/\\|?*\x00-\x1f]/g, '-').replace(/[. ]+$/, '').trim()
+          const name = (stem && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(stem) ? stem : 'Activity') + '.' + template.extension
+          file = activityFile.parse({ kind: request.kind, name })
+          bytes = template.bytes
+        }
+        const id = randomUUID()
+        const destination = await folders.createActivityFile(snapshot, { projectId: request.projectId, id }, file, bytes)
+        try {
+          return { id, data: store.addFileActivity(id, request.projectId, title, file) }
+        } catch (error) {
+          await unlink(destination).catch(() => {})
+          throw error
+        }
+      },
+      'workspace:activity-file-read': async (input: unknown) => {
+        const target = activityFileTarget.parse(input)
+        const snapshot = store.snapshot()
+        const file = snapshot.activities.find(item => item.id === target.id && item.projectId === target.projectId)?.file
+        if (!file) throw new Error('This activity file is unavailable.')
+        return { name: file.name, ...await folders.readActivityFile(snapshot, target) }
+      },
+      'workspace:activity-file-write': (input: unknown) => {
+        const { content, revision, ...target } = activityFileWrite.parse(input)
+        return folders.writeActivityFile(store.snapshot(), target, revision, validateArchive(Buffer.from(content, 'base64')))
+      },
       'workspace:activity-comment': (input: unknown) => store.addComment(input),
       'workspace:open-project-folder': async (input: unknown) => {
         const { path } = await folders.open(store.snapshot(), z.uuid().parse(input))
@@ -230,7 +293,7 @@ if (!app.requestSingleInstanceLock()) {
     }
     if (chromiumExecutable) {
       chromium = await launchChromium(chromiumExecutable, profile, join(__dirname, 'ui'), invoke,
-        !app.isPackaged && Boolean(process.env.AIWS_TEST_PROFILE))
+        !app.isPackaged && Boolean(process.env.AIWS_TEST_PROFILE), zetaRuntime)
       app.once('before-quit', chromium.close)
       void chromium.closed.then(() => app.quit())
     } else {

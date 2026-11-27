@@ -4,8 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
+import { randomUUID } from 'node:crypto'
 import { neutralBrand } from '../packages/branding/manifest.ts'
 import { WorkspaceStore } from '../packages/storage/workspace.ts'
+import { ProjectFolders } from '../packages/storage/project-folder.ts'
 
 const organization = {
   name: 'Community Lab', type: 'Nonprofit', language: 'en', region: 'ZA',
@@ -83,4 +85,43 @@ test('activities, category settings and comments survive a verified backup and r
       assert.deepEqual(restored.snapshot(), source.snapshot())
     } finally { restored.close() }
   } finally { source.close(); rmSync(directory, { recursive: true, force: true }) }
+})
+
+test('existing activities survive migration and file activity saves reject stale tabs', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'ai-workspace-activity-file-'))
+  const path = join(directory, 'workspace.sqlite')
+  const original = new WorkspaceStore(path, '0.2.0')
+  original.setup(organization)
+  const [parent] = original.addProject(project).projects
+  original.saveActivity({
+    projectId: parent.id, title: 'Old task', description: '', status: 'Planned',
+    assignee: '', category: 'Communication', deadline: '', link: '', checklist: [],
+  })
+  original.close()
+  const previousVersion = new DatabaseSync(path)
+  previousVersion.exec('DROP TABLE activity_file; PRAGMA user_version = 2;')
+  previousVersion.close()
+
+  const migrated = new WorkspaceStore(path, '0.3.0')
+  try {
+    assert.equal(migrated.snapshot().activities[0].title, 'Old task')
+    const target = { projectId: parent.id, id: randomUUID() }
+    const file = { kind: 'spreadsheet', name: 'Plan.ods' } as const
+    const folders = new ProjectFolders(join(directory, 'projects'))
+    const originalBytes = Buffer.from([80, 75, 3, 4, 1])
+    const changedBytes = Buffer.from([80, 75, 3, 4, 2])
+    await folders.createActivityFile(migrated.snapshot(), target, file, originalBytes)
+    const snapshot = migrated.addFileActivity(target.id, parent.id, 'Plan', file)
+    assert.deepEqual(snapshot.activities[0].file, file)
+    const originalFile = await folders.readActivityFile(snapshot, target)
+    await folders.writeActivityFile(snapshot, target, originalFile.revision, changedBytes)
+    await assert.rejects(folders.writeActivityFile(snapshot, target, originalFile.revision, originalBytes), /changed since/)
+    assert.equal((await folders.readActivityFile(snapshot, target)).content, changedBytes.toString('base64'))
+    await assert.rejects(folders.readActivityFile(snapshot, { ...target, projectId: randomUUID() }), /unavailable/)
+    const backup = join(directory, 'backup.sqlite')
+    migrated.backup(backup)
+    const reopened = new WorkspaceStore(backup, '0.3.0')
+    try { assert.deepEqual(reopened.snapshot().activities[0].file, file) }
+    finally { reopened.close() }
+  } finally { migrated.close(); rmSync(directory, { recursive: true, force: true }) }
 })

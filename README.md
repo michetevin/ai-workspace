@@ -2,7 +2,7 @@
 
 AI Workspace is a Windows-first desktop workspace for organizations. Set up a local organization and its theme, organize projects and activities, and use the browser, office library, media tools, and optional assistant from the same workspace.
 
-The Chromium preview opens the workspace on New Tab and opens each selected project in a separate browser window. Project folders live in the workspace profile. From a project window, **Office** creates local OpenDocument files and opens published files in an editor tab when team editing is configured.
+The Chromium preview opens the workspace on New Tab and opens each project in a separate browser window. Add a task, document, spreadsheet, or presentation from the project's activity list. File activities open in native Chromium tabs and save to the local project folder. The preview runs the LibreOffice editor in Chromium through WebAssembly.
 
 ## Run locally
 
@@ -19,7 +19,7 @@ npm start
 
 The wizard asks for organization and administrator information and previews the workspace palette, appearance, and typeface. SQLite stores projects, activities, checklists, comments, and audit history locally. Office editing and media processing use local companion runtimes.
 
-For the Chromium preview, set `AIWS_CHROMIUM_EXECUTABLE` to the full path to an upstream Windows Chromium executable before running `npm start`. The workspace uses a dedicated Chromium profile. New Tab is provided by an unpacked extension that ships with the preview.
+For the Chromium preview, run `npm run prepare:browser-office` and set `AIWS_ZETA_DIR` to the resulting directory. Set `AIWS_CHROMIUM_EXECUTABLE` to the full path to an upstream Windows Chromium executable before running `npm start`. The workspace uses a dedicated Chromium profile. New Tab is provided by an unpacked extension that ships with the preview.
 
 ## Workspace tools
 
@@ -27,7 +27,7 @@ For the Chromium preview, set `AIWS_CHROMIUM_EXECUTABLE` to the full path to an 
 - **Office** imports local word-processing documents, spreadsheets, and presentations. Open a copy in LibreOffice, checkpoint a saved version, or export PDF.
 - **Media tools** creates batch copies with resizing, cropping, conversion, compression, contrast, and sharpness options. FFmpeg converts supported video and audio files to MP4 or WAV.
 - **Ask AI** accepts a provider account or a local Ollama endpoint. Gemini is the initial provider selection. Choose a project to include its objective, activities, and excerpts from local text, Markdown, and CSV files.
-- **Team sync** connects to a configured Worker for project sync and document sharing. The Chromium preview opens collaborative spreadsheets, documents, and presentations with Collabora Online and displays their saved revisions.
+- **Team sync** connects to a configured Worker for project sync and document sharing. Local file activity editing runs independently of team sync.
 - **Settings → Updates** displays download and installation controls for signed-feed builds. It also exports verified SQLite backups.
 
 ## Build the Windows installer
@@ -38,7 +38,7 @@ npm run package:windows
 
 On success, the NSIS installer is written to `release/` with LibreOffice, Python, Pillow, and FFmpeg. Windows CI installs it in a disposable runner profile, checks the installed runtimes, and uploads the installer and SHA-256 checksum to the run. These are development builds with manual updates.
 
-To make a side-by-side Chromium preview installer, set `AIWS_CHROMIUM_DIR` to the Chromium distribution directory containing `chrome.exe` and `LICENSE.chromium.txt`. Set `AIWS_RUNTIMES_DIR` to the prepared Windows companion runtimes. Run `npm run package:chromium-preview`. The preview has its own workspace profile and package identity.
+To make a side-by-side Chromium preview installer, set `AIWS_CHROMIUM_DIR` to the Chromium distribution directory containing `chrome.exe` and `LICENSE.chromium.txt`. Set `AIWS_RUNTIMES_DIR` and `AIWS_ZETA_DIR` to the prepared runtime directories. Run `npm run package:chromium-preview`. The preview has its own workspace profile and package identity.
 
 ## Project documentation
 

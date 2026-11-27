@@ -1,6 +1,6 @@
 {
   "name": "ai-workspace",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "An offline-first organizational workspace",
@@ -15,6 +15,7 @@
     "test": "node --test tests/*.test.ts",
     "smoke": "electron tests/desktop-smoke.cjs",
     "prepare:runtimes": "pwsh -NoProfile -File scripts/prepare-runtimes.ps1",
+    "prepare:browser-office": "pwsh -NoProfile -File scripts/prepare-browser-office.ps1",
     "package:windows": "npm run prepare:runtimes && npm run build && electron-builder --win nsis --x64 --publish never",
     "package:chromium-preview": "npm run build && electron-builder --config scripts/chromium-preview-build.cjs --win nsis --x64 --publish never",
     "package:signed": "npm run prepare:runtimes && npm run build && electron-builder --config scripts/signed-build.cjs --win nsis --x64 --publish never"

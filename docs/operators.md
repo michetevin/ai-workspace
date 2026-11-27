@@ -20,9 +20,9 @@ Apply `schema.sql` to the team's D1 database before upgrading the Worker. The st
 
 Host Collabora Online on HTTPS and allow requests to the Worker's HTTPS origin in Collabora's WOPI host configuration. Set the Worker's `COLLABORA_EDITOR_URL` variable to the HTTPS edit URL from Collabora's `/hosting/discovery`, without the query string. The current integration expects an action at `/browser/<build>/cool.html`. Update the action URL after a Collabora upgrade.
 
-Sync a project before publishing a document in the Chromium preview. Each tab gets a time-limited token for its document. The Worker checks the member's current team role on each WOPI request. Document bytes are stored in immutable R2 objects. D1 records the current version and save history in one transaction. Give all participants the same editor service and validate concurrent editing from two separate member sessions before enabling it for a team.
+The WOPI routes are available for integration testing. A browser editor session gets a time-limited token for its document. The Worker checks the member's current team role on each WOPI request. Document bytes are stored in immutable R2 objects. D1 records the current version and save history in one transaction. Give all participants the same editor service and validate concurrent editing from two separate member sessions before enabling it for a team.
 
-Keep a ZIP-compatible local copy of work that has yet to be published. Saving a shared editor tab creates a server-side version. Local project files and the older snapshot sharing flow have independent copies.
+The Chromium activity editor saves to its local project folder. The local editor and the collaborative Worker routes use independent copies.
 
 ## Development installers and updates
 
@@ -34,4 +34,4 @@ The Windows updater downloads only on explicit request and checks Authenticode a
 
 ## Local recovery
 
-Use **Settings → Local database backup** to export an integrity-checked SQLite copy. Back up the document library separately. To restore a database, exit both AI Workspace and LibreOffice, preserve the existing `workspace.sqlite` and its `-wal` and `-shm` files as a set, then place the verified backup at `workspace.sqlite` in Electron's user-data directory. Keep other application data and the document library in place. Restart and verify the organization, projects, and activities before re-enabling team sync. A previous executable may require a matching schema backup.
+Use **Settings → Local database backup** to export an integrity-checked SQLite copy. Back up project folders and the legacy document library separately. To restore a database, exit both AI Workspace and LibreOffice, preserve the existing `workspace.sqlite` and its `-wal` and `-shm` files as a set, then place the verified backup at `workspace.sqlite` in Electron's user-data directory. Restore the corresponding project files, then verify the organization, projects, and activities before re-enabling team sync. A previous executable may require a matching schema backup.

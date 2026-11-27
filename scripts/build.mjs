@@ -1,5 +1,5 @@
 import { build } from 'esbuild'
-import { copyFile, mkdir, rm } from 'node:fs/promises'
+import { copyFile, cp, mkdir, rm } from 'node:fs/promises'
 
 const desktop = 'apps/desktop/src'
 await rm('dist', { recursive: true, force: true })
@@ -28,4 +28,5 @@ await Promise.all([
   copyFile(desktop + '/renderer/index.html', 'dist/ui/index.html'),
   copyFile(desktop + '/renderer/office.html', 'dist/ui/office.html'),
   copyFile(desktop + '/renderer/startup.js', 'dist/ui/startup.js'),
+  cp(desktop + '/renderer/editor', 'dist/ui/editor', { recursive: true }),
 ])

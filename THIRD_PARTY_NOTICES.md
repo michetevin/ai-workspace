@@ -2,6 +2,12 @@
 
 The optional Chromium preview includes a separate upstream Chromium distribution. Its license ships in `resources/chromium/LICENSE.chromium.txt` and component credits are available at `chrome://credits`.
 
+The Chromium preview also bundles ZetaOffice 24.2 and ZetaJS 1.2.0 for local activity editing. The runtime directory includes the LibreOffice license texts and the ZetaJS MIT notice. The UNO worker follows the MIT-licensed [ZetaJS Web Office example](https://github.com/allotropia/zetajs/tree/main/examples/web-office).
+
+- [Corresponding ZetaOffice and LibreOffice core source](https://github.com/LibreOffice/core/tree/efaf0670b4d055f838a2849becb10f08aa06a257)
+- [ZetaJS source and license](https://github.com/allotropia/zetajs)
+- [ZetaOffice runtime source references for Qt and Emscripten](https://github.com/allotropia/zetajs#using-with-an-own-build)
+
 The desktop distribution contains Electron and Chromium. Their notices ship as LICENSE.electron.txt and LICENSES.chromium.html in the Windows application directory.
 
 The renderer bundles React, React DOM, and Scheduler. The workspace bundles Zod for validation. Their license texts appear below.

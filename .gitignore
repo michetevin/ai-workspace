@@ -10,6 +10,7 @@ coverage/
 *.log
 runtimes/cache/
 runtimes/ready/
+runtimes/browser-office/
 runtimes/stage-*/
 runtimes/update-trust.json
 services/api/wrangler.toml

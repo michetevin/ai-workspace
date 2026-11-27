@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { brandingManifest } from '../branding/manifest.ts'
 import {
-  activityEdit, activityInput, initialCategories, projectEdit, projectInput, setupInput,
+  activityEdit, activityFile, activityInput, initialCategories, projectEdit, projectInput, setupInput,
   type Activity, type AuditEntry, type Organization, type Project, type Workspace,
 } from '../domain/contracts.ts'
 
@@ -17,7 +17,7 @@ export class WorkspaceStore {
     try {
       this.#db.exec('PRAGMA foreign_keys = ON; PRAGMA trusted_schema = OFF;')
       const schema = this.#db.prepare('PRAGMA user_version').get()?.user_version
-      if (schema !== 0 && schema !== 1 && schema !== 2) throw new Error('This workspace requires a newer application.')
+      if (schema !== 0 && schema !== 1 && schema !== 2 && schema !== 3) throw new Error('This workspace requires a newer application.')
       if (schema === 0) this.#transaction(() => this.#db.exec(`
         CREATE TABLE organization (
           slot INTEGER PRIMARY KEY CHECK (slot = 1), id TEXT NOT NULL UNIQUE,
@@ -55,6 +55,14 @@ export class WorkspaceStore {
         ) STRICT;
         PRAGMA user_version = 2;
       `))
+      if (schema < 3) this.#transaction(() => this.#db.exec(`
+        CREATE TABLE activity_file (
+          activityId TEXT PRIMARY KEY REFERENCES activity(id),
+          kind TEXT NOT NULL CHECK (kind IN ('spreadsheet', 'document', 'presentation')),
+          name TEXT NOT NULL
+        ) STRICT;
+        PRAGMA user_version = 3;
+      `))
       this.#db.exec('PRAGMA journal_mode = WAL;')
     } catch (error) {
       this.#db.close()
@@ -77,9 +85,12 @@ export class WorkspaceStore {
     `).all(organization.id) as AuditEntry[]
     const comments = this.#db.prepare('SELECT author, text, at FROM activity_comment WHERE activityId = ? ORDER BY id')
     const activities = this.#db.prepare(`
-      SELECT id, projectId, data, version FROM activity WHERE organizationId = ? ORDER BY rowid DESC
+      SELECT a.id, a.projectId, a.data, a.version, f.kind, f.name
+      FROM activity a LEFT JOIN activity_file f ON a.id = f.activityId
+      WHERE a.organizationId = ? ORDER BY a.rowid DESC
     `).all(organization.id).map(row => ({
       ...activityEdit.parse({ ...JSON.parse(String(row.data)), id: row.id, projectId: row.projectId, version: row.version }),
+      ...(row.name ? { file: activityFile.parse({ kind: row.kind, name: row.name }) } : {}),
       comments: comments.all(row.id) as Activity['comments'],
     }))
     return { version: this.#version, organization, projects, activities, categories: this.#categories(organization.id), recent }
@@ -92,7 +103,7 @@ export class WorkspaceStore {
     const copy = new DatabaseSync(path, { readOnly: true })
     try {
       if (copy.prepare('PRAGMA integrity_check').get()?.integrity_check !== 'ok' ||
-        copy.prepare('PRAGMA user_version').get()?.user_version !== 2) throw new Error('Database backup failed validation.')
+        copy.prepare('PRAGMA user_version').get()?.user_version !== 3) throw new Error('Database backup failed validation.')
     } finally { copy.close() }
   }
 
@@ -158,8 +169,7 @@ export class WorkspaceStore {
     const data = z.union([activityEdit, activityInput]).parse(input)
     this.#transaction(() => {
       const organizationId = this.#requireOrganization()
-      const parent = this.#db.prepare('SELECT id FROM project WHERE id = ? AND organizationId = ?').get(data.projectId, organizationId)
-      if (!parent) throw new Error('The selected project is unavailable.')
+      this.#requireProject(organizationId, data.projectId)
       const { projectId, ...value } = data
       if ('id' in data) {
         const { id, version, ...activity } = data
@@ -170,12 +180,38 @@ export class WorkspaceStore {
         this.#audit(organizationId, 'Activity updated', data.title)
       } else {
         if (!this.#categories(organizationId).includes(data.category)) throw new Error('Choose a configured category.')
-        this.#db.prepare(`INSERT INTO activity (id, organizationId, projectId, data, version) VALUES (?, ?, ?, ?, 1)`)
-          .run(randomUUID(), organizationId, projectId, JSON.stringify(value))
+        this.#insertActivity(randomUUID(), organizationId, projectId, value)
         this.#audit(organizationId, 'Activity created', data.title)
       }
     })
     return this.snapshot()
+  }
+
+  addFileActivity(id: string, projectId: string, title: string, file: unknown): Workspace {
+    const { kind, name } = activityFile.parse(file)
+    this.#transaction(() => {
+      const organizationId = this.#requireOrganization()
+      this.#requireProject(organizationId, projectId)
+      const { projectId: _project, ...data } = activityInput.parse({
+        projectId, title, description: '', category: this.#categories(organizationId)[0], assignee: '',
+        status: 'In progress', deadline: '', link: '', checklist: [],
+      })
+      this.#insertActivity(z.uuid().parse(id), organizationId, projectId, data)
+      this.#db.prepare('INSERT INTO activity_file (activityId, kind, name) VALUES (?, ?, ?)').run(id, kind, name)
+      this.#audit(organizationId, 'Activity created', data.title)
+    })
+    return this.snapshot()
+  }
+
+  #insertActivity(id: string, organizationId: string, projectId: string, data: unknown) {
+    this.#db.prepare('INSERT INTO activity (id, organizationId, projectId, data, version) VALUES (?, ?, ?, ?, 1)')
+      .run(id, organizationId, projectId, JSON.stringify(data))
+  }
+
+  #requireProject(organizationId: string, projectId: string) {
+    if (!this.#db.prepare('SELECT id FROM project WHERE id = ? AND organizationId = ?').get(projectId, organizationId)) {
+      throw new Error('The selected project is unavailable.')
+    }
   }
 
   addComment(input: unknown) {

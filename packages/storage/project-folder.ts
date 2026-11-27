@@ -1,18 +1,21 @@
-import { mkdir, open, readdir, lstat } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdir, open, readdir, lstat, readFile, rename, writeFile, unlink } from 'node:fs/promises'
 import { extname, join } from 'node:path'
-import type { Workspace } from '../domain/contracts.ts'
+import { activityFileLimit, type ActivityFile, type ActivityFileTarget, type Workspace } from '../domain/contracts.ts'
 import { writeJson } from './json-file.ts'
 
 export class ProjectFolders {
-  constructor(private readonly root: string) {}
+  readonly #writes = new Set<string>()
+  readonly #root: string
+  constructor(root: string) { this.#root = root }
 
   async open(workspace: Workspace, id: string) {
     const project = workspace.projects.find(item => item.id === id)
     if (!project) throw new Error('This project is no longer available.')
     const activities = workspace.activities.filter(item => item.projectId === project.id)
-    const path = join(this.root, project.id)
-    await mkdir(this.root, { recursive: true })
-    await this.#directory(this.root)
+    const path = join(this.#root, project.id)
+    await mkdir(this.#root, { recursive: true })
+    await this.#directory(this.#root)
     await this.#directory(path)
     await this.#directory(join(path, 'files'))
     const metadata = { project, activities }
@@ -20,12 +23,67 @@ export class ProjectFolders {
     return { path, metadata }
   }
 
+  async createActivityFile(workspace: Workspace, target: ActivityFileTarget, file: ActivityFile, bytes: Buffer) {
+    const { path } = await this.open(workspace, target.projectId)
+    const directory = join(path, 'files', target.id)
+    await this.#directory(directory)
+    const destination = join(directory, file.name)
+    await writeFile(destination, bytes, { flag: 'wx' })
+    return destination
+  }
+
+  async readActivityFile(workspace: Workspace, target: ActivityFileTarget) {
+    const path = await this.#activityFilePath(workspace, target)
+    const bytes = await this.#readFile(path)
+    return { content: bytes.toString('base64'), revision: this.#revision(bytes) }
+  }
+
+  async writeActivityFile(workspace: Workspace, target: ActivityFileTarget, revision: string, bytes: Buffer) {
+    const path = await this.#activityFilePath(workspace, target)
+    if (this.#writes.has(path)) throw new Error('A save is in progress. Try again in a moment.')
+    this.#writes.add(path)
+    const temporary = path + '.' + randomUUID() + '.tmp'
+    try {
+      if (this.#revision(await this.#readFile(path)) !== revision) {
+        throw new Error('This file changed since you opened it. Reload the tab before saving again.')
+      }
+      await writeFile(temporary, bytes, { flag: 'wx' })
+      await rename(temporary, path)
+      return { revision: this.#revision(bytes) }
+    } finally {
+      this.#writes.delete(path)
+      await unlink(temporary).catch(() => {})
+    }
+  }
+
+  async #activityFilePath(workspace: Workspace, target: ActivityFileTarget) {
+    const activity = workspace.activities.find(item => item.id === target.id && item.projectId === target.projectId)
+    if (!activity?.file) throw new Error('This activity file is unavailable.')
+    const base = join(this.#root, target.projectId)
+    const files = join(base, 'files')
+    const folder = join(files, activity.id)
+    for (const directory of [this.#root, base, files, folder]) await this.#checkDirectory(directory)
+    return join(folder, activity.file.name)
+  }
+
+  async #readFile(path: string) {
+    const stat = await lstat(path)
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > activityFileLimit) {
+      throw new Error('This editor accepts local files up to 20 MB.')
+    }
+    const data = await readFile(path)
+    if (data.byteLength > activityFileLimit) throw new Error('This editor accepts local files up to 20 MB.')
+    return data
+  }
+
+  #revision(bytes: Buffer) { return createHash('sha256').update(bytes).digest('hex') }
+
   async context(workspace: Workspace, id: string) {
     const { path, metadata } = await this.open(workspace, id)
     const files = join(path, 'files')
     const summary = metadata.activities.map(activity => ({
       title: activity.title, status: activity.status, deadline: activity.deadline, assignee: activity.assignee,
-      description: activity.description, checklist: activity.checklist, comments: activity.comments.slice(-5),
+      description: activity.description, file: activity.file?.name, checklist: activity.checklist, comments: activity.comments.slice(-5),
     }))
     let content = JSON.stringify({ project: metadata.project, activities: summary }).slice(0, 14_000)
     let remaining = 8_000
@@ -52,6 +110,10 @@ export class ProjectFolders {
     await mkdir(path).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== 'EEXIST') throw error
     })
+    await this.#checkDirectory(path)
+  }
+
+  async #checkDirectory(path: string) {
     const directory = await lstat(path)
     if (!directory.isDirectory() || directory.isSymbolicLink()) {
       throw new Error('The project folder must be a local directory.')

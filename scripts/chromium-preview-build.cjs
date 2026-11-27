@@ -10,14 +10,21 @@ const runtimes = process.env.AIWS_RUNTIMES_DIR
 if (!runtimes || !existsSync(join(runtimes, 'libreoffice', 'program', 'soffice.exe'))) {
   throw new Error('Set AIWS_RUNTIMES_DIR to the prepared Windows runtimes.')
 }
+const office = process.env.AIWS_ZETA_DIR
+const officeFiles = ['soffice.js', 'soffice.wasm', 'soffice.data', 'soffice.data.js.metadata', 'zeta.js',
+  'LICENSE.zetajs.txt', 'COPYING.MPL', 'COPYING.LGPL']
+if (!office || !officeFiles.every(file => existsSync(join(office, file)))) {
+  throw new Error('Set AIWS_ZETA_DIR to the prepared browser-office runtime directory.')
+}
 
 module.exports = {
   ...build,
   appId: 'org.aiworkspace.chromium.preview',
   productName: 'AI Workspace Chromium Preview',
   extraResources: [
-    { from: resolve(runtimes), to: 'runtimes' },
+    { from: resolve(runtimes), to: 'runtimes', filter: ['**/*', '!libreoffice/LibreOffice.msi'] },
     { from: resolve(browser), to: 'chromium', filter: ['**/*', '!setup.exe', '!interactive_ui_tests.exe'] },
+    { from: resolve(office), to: 'zeta-office', filter: officeFiles },
   ],
   artifactName: '${productName} Setup ${version}.${ext}',
 }

@@ -1,111 +1,199 @@
 import { useState, type FormEvent } from 'react'
 import {
-  activityInput, statuses, type Activity, type ActivityEdit, type Workspace,
+  activityInput, statuses, type Activity, type ActivityEdit, type OfficeKind, type Workspace,
 } from '../../../../packages/domain/contracts.ts'
 
+const activityLabels = { task: 'Task', spreadsheet: 'Spreadsheet', document: 'Document', presentation: 'Presentation' }
+const marks = { task: '✓', spreadsheet: '▦', document: '≡', presentation: '▱' }
+type ActivityKind = keyof typeof activityLabels
+
 function fields(activity: Activity): ActivityEdit {
-  const { comments: _comments, ...edit } = activity
+  const { comments: _comments, file: _file, ...edit } = activity
   return edit
 }
 
-export function ActivitiesPage({ data, onChange, initialProjectId, openOffice }: {
-  data: Workspace; onChange: (next: Workspace) => void; initialProjectId?: string; openOffice?: () => void
+export function ActivitiesPage({ data, onChange, initialProjectId }: {
+  data: Workspace; onChange: (next: Workspace) => void; initialProjectId?: string
 }) {
-  const [projectId, setProjectId] = useState(initialProjectId ?? data.projects[0]?.id ?? '')
-  const [edited, setEdited] = useState<Activity | null>(null)
+  const [selection, setSelection] = useState(initialProjectId ?? data.projects[0]?.id ?? '')
+  const [mode, setMode] = useState<ActivityKind | 'choose' | 'details' | null>(null)
+  const [selectedId, setSelectedId] = useState('')
+  const [search, setSearch] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  async function write(action: () => Promise<Workspace>) {
-    setBusy(true)
+  const project = data.projects.find(item => item.id === selection)
+  const activities = data.activities.filter(item => item.projectId === project?.id)
+  const visible = activities.filter(item => [item.title, item.description, item.assignee]
+    .some(value => value.toLowerCase().includes(search.trim().toLowerCase())))
+  const edited = mode === 'details' ? activities.find(item => item.id === selectedId) : undefined
+  const canOpenTabs = Boolean(window.activityTab)
+  const categoryOptions = Array.from(new Set([...data.categories, ...(edited ? [edited.category] : [])]))
+
+  async function run(operation: () => Promise<void>) {
     setError('')
-    try { onChange(await action()); return true }
+    setBusy(true)
+    try { await operation() }
     catch (failure) {
       const message = failure instanceof Error ? failure.message : String(failure)
       setError(message.replace(/^Error invoking remote method '[^']+': Error: /, ''))
-      return false
     } finally { setBusy(false) }
   }
-  async function save(event: FormEvent<HTMLFormElement>) {
+
+  function openDetails(activity: Activity) {
+    setError('')
+    setSelectedId(activity.id)
+    setMode('details')
+  }
+
+  function open(activity: Activity) {
+    if (activity.file && window.activityTab) {
+      void run(() => window.activityTab!(activity.projectId, activity.id))
+    } else openDetails(activity)
+  }
+
+  async function createFile(title: string, kind?: OfficeKind) {
+    if (!project) return
+    await run(async () => {
+      const result = await window.workspace.createFileActivity(kind
+        ? { mode: 'create', projectId: project.id, title, kind }
+        : { mode: 'import', projectId: project.id })
+      if (!result) return
+      onChange(result.data)
+      setMode(null)
+      setSearch('')
+      await window.activityTab?.(project.id, result.id)
+    })
+  }
+
+  function saveTask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const form = event.currentTarget
-    const { checklist, ...rest } = Object.fromEntries(new FormData(form))
+    if (!project) return
+    const { checklist, ...rest } = Object.fromEntries(new FormData(event.currentTarget))
     const items = String(checklist ?? '').split(/\r?\n/).map(line => line.trim()).filter(Boolean)
       .map(line => ({ title: line.replace(/^\[[ xX]\]\s*/, ''), complete: /^\[[xX]\]/.test(line) }))
-    const input = activityInput.safeParse({ ...rest, projectId, checklist: items })
+    const input = activityInput.safeParse({ ...rest, projectId: project.id, checklist: items })
     if (!input.success) { setError('Check the activity fields and checklist.'); return }
-    if (await write(() => window.workspace.saveActivity(edited ? { ...input.data, id: edited.id, version: edited.version } : input.data))) {
-      form.reset()
-      setEdited(null)
-    }
+    void run(async () => {
+      onChange(await window.workspace.saveActivity(edited ? { ...input.data, id: edited.id, version: edited.version } : input.data))
+      setMode(null)
+      setSearch('')
+    })
   }
-  const activities = data.activities.filter(task => task.projectId === projectId)
-  const categories = Array.from(new Set([...data.categories, ...(edited ? [edited.category] : [])]))
 
-  return <main className="tool-page">
-    <div className="section-title"><h1>Activities</h1>
-      <label>Project<select value={projectId} onChange={event => { setProjectId(event.target.value); setEdited(null) }}>
-        {data.projects.map(project => <option key={project.id} value={project.id}>{project.title}</option>)}
-      </select></label>
-    </div>
-    {!projectId && <p className="empty">Create a project before adding activities.</p>}
-    <ul className="project-list">
-      {activities.map(task => <li className="panel" key={task.id}>
-        <div className="project-title"><h2>{task.title}</h2><span>{task.status}</span></div>
-        <p>{[task.category, task.assignee, task.deadline].filter(Boolean).join(' · ')}</p>
-        {task.description && <p>{task.description}</p>}
-        {task.link && <p className="document-link">Documentation address <code>{task.link}</code></p>}
-        <ul className="checklist">{task.checklist.map((item, index) => <li key={index}>
-          <label><input type="checkbox" disabled={busy || edited?.id === task.id} checked={item.complete}
-            onChange={event => {
-              const complete = event.target.checked
-              void write(() => window.workspace.saveActivity({ ...fields(task), checklist: task.checklist.map((row, i) =>
-                i === index ? { ...row, complete } : row) }))
-            }} />{item.title}</label>
-        </li>)}</ul>
-        <button className="secondary" disabled={busy} onClick={() => setEdited(task)}>Edit activity</button>
-        {openOffice && task.projectId === initialProjectId && <button className="secondary" onClick={openOffice}>Open project office</button>}
-        <details>
-          <summary>Comments ({task.comments.length})</summary>
-          {task.comments.map((comment, i) => <p key={i}><strong>{comment.author}</strong> · {comment.text}</p>)}
+  return <main className="activities-page">
+    <header className="activities-header">
+      <div>
+        <h1>{initialProjectId ? project?.title ?? 'Activities' : 'Activities'}</h1>
+        {initialProjectId && (project?.objective
+          ? <p>{project.objective}</p>
+          : project?.deadline ? <p>Due {project.deadline}</p> : null)}
+      </div>
+      {initialProjectId && project && <button className="secondary" onClick={() => void run(() =>
+        window.workspace.openProjectFolder(project.id))}>Project folder</button>}
+      {!initialProjectId && data.projects.length > 0 && <label className="activity-project-select">Project
+        <select value={selection} onChange={event => { setSelection(event.target.value); setMode(null); setSearch('') }}>
+          {data.projects.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+        </select>
+      </label>}
+    </header>
+    {!project && <p className="activities-empty">Create a project to start adding activities.</p>}
+    {project && <section aria-label="Project activities">
+      <div className="activities-list-header">
+        {initialProjectId && <h2>Activities</h2>}
+        <div className="activities-list-controls">
+          {activities.length > 0 && <input type="search" aria-label="Find an activity" placeholder="Find an activity"
+            value={search} onChange={event => setSearch(event.target.value)} />}
+          <button type="button" disabled={busy} onClick={() => { setError(''); setMode(mode === 'choose' ? null : canOpenTabs ? 'choose' : 'task') }}
+            aria-expanded={mode !== null && mode !== 'details'}>New activity</button>
+        </div>
+      </div>
+      {mode === 'choose' && <section className="activity-types panel" aria-label="Choose an activity type">
+        {(Object.keys(activityLabels) as ActivityKind[]).map(kind => <button key={kind} type="button" className="secondary"
+          disabled={busy} onClick={() => { setMode(kind); setError('') }}>
+          <span aria-hidden="true" className={'activity-mark ' + kind}>{marks[kind]}</span>{activityLabels[kind]}
+        </button>)}
+        <button className="secondary" type="button" disabled={busy} onClick={() => void createFile('')}>Add existing file</button>
+      </section>}
+      {mode && mode !== 'choose' && mode !== 'task' && mode !== 'details' && <form className="panel activity-compose" key={mode} onSubmit={event => {
+        event.preventDefault()
+        void createFile(String(new FormData(event.currentTarget).get('title')), mode)
+      }}>
+        <h2>New {activityLabels[mode].toLowerCase()}</h2>
+        <label>Name<input name="title" required maxLength={120} autoFocus /></label>
+        <div className="actions">
+          <button className="secondary" type="button" disabled={busy} onClick={() => setMode('choose')}>Back</button>
+          <button disabled={busy}>Create and open</button>
+        </div>
+      </form>}
+      {(mode === 'task' || edited) && <section className="panel activity-compose" key={edited?.id ?? 'new-task'}>
+        <form onSubmit={saveTask}>
+          <h2>{edited ? 'Activity details' : 'New task'}</h2>
+          <label>Name<input name="title" required maxLength={120} autoFocus defaultValue={edited?.title} /></label>
+          <label>Description<textarea name="description" maxLength={6000} defaultValue={edited?.description} /></label>
+          <div className="form-grid">
+            <label>Status<select name="status" defaultValue={edited?.status}>{statuses.map(value => <option key={value}>{value}</option>)}</select></label>
+            <label>Due date<input name="deadline" type="date" defaultValue={edited?.deadline} /></label>
+          </div>
+          <details className="activity-extra">
+            <summary>Additional details</summary>
+            <div className="form-grid">
+              <label>Assignee<input name="assignee" maxLength={120} defaultValue={edited?.assignee} /></label>
+              <label>Category<select name="category" defaultValue={edited?.category}>
+                {categoryOptions.map(label => <option key={label}>{label}</option>)}
+              </select></label>
+            </div>
+            <label>Reference link<input name="link" type="url" defaultValue={edited?.link} maxLength={2048} /></label>
+            <label>Checklist, one item per line<textarea name="checklist" rows={3} maxLength={6500}
+              defaultValue={edited?.checklist.map(item => (item.complete ? '[x] ' : '[ ] ') + item.title).join('\n')} /></label>
+          </details>
+          <div className="actions">
+            <button type="button" className="secondary" disabled={busy} onClick={() => setMode(null)}>Close</button>
+            <button disabled={busy}>{edited ? 'Save details' : 'Create task'}</button>
+          </div>
+        </form>
+        {edited && <section className="activity-discussion">
+          <h3>Comments</h3>
+          {edited.comments.map((comment, i) => <p key={i}><strong>{comment.author}</strong> · {comment.text}</p>)}
           <form onSubmit={event => {
             event.preventDefault()
             const form = event.currentTarget
             const text = String(new FormData(form).get('comment'))
-            void write(() => window.workspace.addComment({ id: task.id, text })).then(ok => { if (ok) form.reset() })
-          }}><label>Comment<textarea name="comment" maxLength={4000} required /></label>
-            <div className="actions"><button disabled={busy}>Add comment</button></div></form>
-        </details>
-      </li>)}
-    </ul>
-    {projectId && <form className="panel activity-editor" onSubmit={event => void save(event)} key={edited?.id ?? projectId}>
-      <h2>{edited ? 'Edit activity' : 'New activity'}</h2>
-      <div className="form-grid">
-        <label>Title<input required name="title" maxLength={120} defaultValue={edited?.title} /></label>
-        <label>Assignee<input name="assignee" maxLength={120} defaultValue={edited?.assignee} /></label>
-        <label>Category<select name="category" defaultValue={edited?.category}>{categories.map(label => <option key={label}>{label}</option>)}</select></label>
-        <label>Status<select name="status" defaultValue={edited?.status}>{statuses.map(label => <option key={label}>{label}</option>)}</select></label>
-        <label>Due date<input name="deadline" type="date" defaultValue={edited?.deadline} /></label>
-        <label>Documentation address<input name="link" type="url" defaultValue={edited?.link} maxLength={2048} /></label>
-      </div>
-      <label>Description<textarea name="description" maxLength={6000} defaultValue={edited?.description} /></label>
-      <label>Checklist items, one per line<textarea name="checklist" rows={4} maxLength={6500}
-        defaultValue={edited?.checklist.map(item => (item.complete ? '[x] ' : '[ ] ') + item.title).join('\n')} /></label>
-      <div className="actions">
-        {edited && <button className="secondary" type="button" onClick={() => setEdited(null)}>Cancel</button>}
-        <button disabled={busy}>{edited ? 'Save changes' : 'Create activity'}</button>
-      </div>
-    </form>}
-    <details className="panel activity-editor">
-      <summary>Configure activity categories</summary>
-      <form onSubmit={event => {
+            void run(async () => { onChange(await window.workspace.addComment({ id: edited.id, text })); form.reset() })
+          }}>
+            <label>Comment<textarea name="comment" maxLength={4000} required rows={2} /></label>
+            <div className="actions"><button className="secondary" disabled={busy}>Add comment</button></div>
+          </form>
+        </section>}
+      </section>}
+      {error && <p role="alert" className="error activity-error">{error}</p>}
+      {visible.length === 0 && <p className="activities-empty">{search ? 'No matching activities.' : 'Add a task or start a file for this project.'}</p>}
+      {visible.length > 0 && <ul className="activity-rows">
+        {visible.map(activity => {
+          const kind = activity.file?.kind ?? 'task'
+          return <li key={activity.id}>
+            <button className="activity-open" type="button" onClick={() => open(activity)} title={activity.file ? 'Open in a tab' : 'Open task'}>
+              <span className={'activity-mark ' + kind} aria-hidden="true">{marks[kind]}</span>
+              <span className="activity-name"><strong>{activity.title}</strong><small>{activityLabels[kind]}
+                {activity.assignee ? ' · ' + activity.assignee : ''}</small></span>
+            </button>
+            <span className="activity-status" data-status={activity.status}>{activity.status}</span>
+            {activity.file && canOpenTabs && <button className="secondary activity-details" aria-label={'Details for ' + activity.title}
+              type="button" onClick={() => openDetails(activity)}>Details</button>}
+          </li>
+        })}
+      </ul>}
+    </section>}
+    {!initialProjectId && <details className="activity-extra">
+      <summary>Activity categories</summary>
+      <form className="activity-compose" onSubmit={event => {
         event.preventDefault()
-        const value = String(new FormData(event.currentTarget).get('categories'))
-        void write(() => window.workspace.saveCategories(value.split(/\r?\n/).map(line => line.trim()).filter(Boolean)))
+        const categories = String(new FormData(event.currentTarget).get('categories'))
+        void run(async () => onChange(await window.workspace.saveCategories(categories.split(/\r?\n/).map(label => label.trim()).filter(Boolean))))
       }}>
-        <label>Categories, one per line<textarea name="categories" defaultValue={data.categories.join('\n')} maxLength={2419} required rows={5} /></label>
-        <div className="actions"><button disabled={busy}>Save categories</button></div>
+        <label>Categories, one per line<textarea name="categories" key={data.categories.join('\n')} defaultValue={data.categories.join('\n')}
+          maxLength={2419} required rows={5} /></label>
+        <button disabled={busy}>Save categories</button>
       </form>
-    </details>
-    {error && <p role="alert" className="error">{error}</p>}
+    </details>}
   </main>
 }

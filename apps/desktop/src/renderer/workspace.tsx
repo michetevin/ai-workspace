@@ -8,12 +8,15 @@ import type { OfficeSession } from '../../../../packages/sync/contract.ts'
 import './workspace.css'
 import { AssistantPage, BrowserPage, MediaPage, OfficePage, SyncPage, UpdatesPage } from './tools.tsx'
 import { ActivitiesPage } from './activities.tsx'
+import { ActivityDocument } from './activity-document.tsx'
 
 declare global {
   interface Window {
     workspace: WorkspaceApi
     projectWindow?: (id: string) => void
     officeTab?: (session: OfficeSession) => Promise<void>
+    activityTab?: (projectId: string, id: string) => Promise<void>
+    workspaceEditor?: Promise<string | null>
   }
 }
 
@@ -95,6 +98,10 @@ function SetupWizard({ onReady }: { onReady: (data: Workspace) => void }) {
 function Projects({ data, onChange }: { data: Workspace; onChange: (data: Workspace) => void }) {
   const requested = new URLSearchParams(window.location.search).get('project')
   const active = data.projects.find(item => item.id === requested)
+  useEffect(() => {
+    document.title = active?.title ?? 'AI Workspace'
+    return () => { document.title = 'AI Workspace' }
+  }, [active?.title])
   const [section, setSection] = useState(active ? 'Activities' : 'Projects')
   const [project, setProject] = useState<Project | null>(null)
   const [editorOpen, setEditorOpen] = useState(false)
@@ -105,7 +112,7 @@ function Projects({ data, onChange }: { data: Workspace; onChange: (data: Worksp
   const org = data.organization!
   const filtered = data.projects.filter(item => (!status || item.status === status) &&
     [item.title, item.objective].some(value => value.toLowerCase().includes(search.trim().toLowerCase())))
-  const navigation = ['Projects', 'Activities', 'Office', 'Ask AI', ...(window.projectWindow ? [] : ['Browser']),
+  const navigation = ['Projects', 'Activities', ...(window.activityTab ? [] : ['Office']), 'Ask AI', ...(window.projectWindow ? [] : ['Browser']),
     'Media tools', 'Team sync', 'Settings']
   function navigate(label: string) {
     setSection(label)
@@ -149,12 +156,11 @@ function Projects({ data, onChange }: { data: Workspace; onChange: (data: Worksp
       </nav>
     </aside>
     <div className="workspace-content">
-    {active && <div className="project-banner"><strong>{active.title}</strong><span>{active.status}</span>
+    {active && section !== 'Activities' && <div className="project-banner"><strong>{active.title}</strong><span>{active.status}</span>
       <button className="secondary" onClick={() => void window.workspace.openProjectFolder(active.id)
         .catch(failure => setError(formatError(failure)))}>Open local folder</button></div>}
     {section === 'Browser' && <BrowserPage />}
-    {section === 'Activities' && <ActivitiesPage data={data} onChange={onChange} initialProjectId={active?.id}
-      openOffice={active ? () => setSection('Office') : undefined} />}
+    {section === 'Activities' && <ActivitiesPage data={data} onChange={onChange} initialProjectId={active?.id} />}
     {section === 'Office' && <OfficePage projectId={active?.id} />}
     {section === 'Media tools' && <MediaPage />}
     {section === 'Team sync' && <SyncPage onChange={onChange} />}
@@ -196,7 +202,7 @@ function Projects({ data, onChange }: { data: Workspace; onChange: (data: Worksp
         <section className="panel">
           <h2>Tools</h2>
           {([
-            ['Office', 'Documents, spreadsheets, and presentations'],
+            [window.activityTab ? 'Activities' : 'Office', 'Documents, spreadsheets, and presentations'],
             ['Ask AI', 'Work with project context'],
             ['Team sync', 'Connect to your team'],
           ] as const).map(([label, description]) =>
@@ -238,6 +244,16 @@ function Application() {
   }, [])
   if (error) return <main className="startup" role="alert">{error}</main>
   if (!data) return <main className="startup" role="status">Opening workspace…</main>
+  const route = new URLSearchParams(location.search)
+  if (route.has('activity')) {
+    const project = data.projects.find(item => item.id === route.get('project'))
+    const activity = data.activities.find(item => item.id === route.get('activity') && item.projectId === project?.id)
+    return activity?.file && project
+      ? <div className="shell" style={palette(data.organization?.branding ?? neutralBrand)} data-theme={data.organization?.branding.theme}>
+        <ActivityDocument activity={activity} project={project} />
+      </div>
+      : <main className="startup" role="alert">This activity is unavailable.</main>
+  }
   return data.organization ? <Projects data={data} onChange={setData} /> : <SetupWizard onReady={setData} />
 }
 
