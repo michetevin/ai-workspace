@@ -36,7 +36,8 @@ export class ProjectSync {
     const saved = this.#load()
     if (!saved) return null
     const known = new Map(saved.baseline.map(item => [item.id, item]))
-    const pending = this.store.snapshot().projects.filter(({ id, version: _version, ...data }) =>
+    const snapshot = this.store.snapshot()
+    const pending = snapshot.projects.filter(p => p.id !== snapshot.organization?.id).filter(({ id, version: _version, ...data }) =>
       nextSyncAction(data, known.get(id), known.get(id)) === 'send' ||
       nextSyncAction(data, known.get(id), known.get(id)) === 'conflict').length
     return { endpoint: saved.endpoint, team: saved.team, automatic: saved.automatic, hasToken: Boolean(saved.encrypted),
@@ -74,7 +75,8 @@ export class ProjectSync {
     if (!saved) throw new Error('Add team connection details first.')
     this.busy = true
     try {
-      const projects = this.store.snapshot().projects
+      const snapshot = this.store.snapshot()
+      const projects = snapshot.projects.filter(p => p.id !== snapshot.organization?.id)
       if (projects.length > 500) throw new Error('This service supports up to 500 shared projects per workspace.')
       const remote = new Map((await this.#get(saved)).map(record => [record.id, record]))
       const baseline = new Map(saved.baseline.map(record => [record.id, record]))

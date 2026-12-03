@@ -37,7 +37,7 @@ export type SyncStatus = {
 }
 
 const equivalent = (a: ProjectInput, b: ProjectInput) =>
-  a.title === b.title && a.objective === b.objective && a.deadline === b.deadline && a.status === b.status
+  a.parentId === b.parentId && a.title === b.title && a.objective === b.objective && a.deadline === b.deadline && a.status === b.status
 
 export function nextSyncAction(local: ProjectInput | undefined, remote: SharedProject | undefined, baseline: SharedProject | undefined) {
   if (!local) return remote ? 'receive' : 'none'

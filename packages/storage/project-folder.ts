@@ -78,14 +78,24 @@ export class ProjectFolders {
 
   #revision(bytes: Buffer) { return createHash('sha256').update(bytes).digest('hex') }
 
-  async context(workspace: Workspace, id: string) {
+  async context(workspace: Workspace, id: string, activityId?: string) {
     const { path, metadata } = await this.open(workspace, id)
     const files = join(path, 'files')
-    const summary = metadata.activities.map(activity => ({
+    let relevant = metadata.activities
+    if (activityId) {
+      if (!relevant.some(a => a.id === activityId)) throw new Error('This activity is unavailable.')
+      const included = new Set([activityId])
+      for (const parent of included) {
+        for (const child of relevant) if (child.parentActivityId === parent) included.add(child.id)
+      }
+      relevant = relevant.filter(a => included.has(a.id))
+    }
+    const summary = relevant.map(activity => ({
       title: activity.title, status: activity.status, deadline: activity.deadline, assignee: activity.assignee,
       description: activity.description, file: activity.file?.name, checklist: activity.checklist, comments: activity.comments.slice(-5),
     }))
     let content = JSON.stringify({ project: metadata.project, activities: summary }).slice(0, 14_000)
+    if (activityId) return content
     let remaining = 8_000
     const entries = await readdir(files, { withFileTypes: true })
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name)).slice(0, 100)) {

@@ -259,11 +259,11 @@ export function MediaPage() {
 
 const initialProvider: ProviderInput = { provider: 'Gemini', endpoint: '', model: '', key: '', dailyRequests: 20, outputTokens: 1024 }
 
-export function AssistantPage({ projects, initialProjectId }: { projects: Project[]; initialProjectId?: string }) {
+export function AssistantPage({ projects, initialProjectId, folderId, draft = '' }: { projects: Project[]; initialProjectId?: string; folderId?: string; draft?: string }) {
   const [settings, setSettings] = useState(initialProvider)
   const [configured, setConfigured] = useState(false)
   const [hasKey, setHasKey] = useState(false)
-  const [prompt, setPrompt] = useState('')
+  const [prompt, setPrompt] = useState(draft)
   const [projectId, setProjectId] = useState(initialProjectId ?? '')
   const [answer, setAnswer] = useState('')
   const [notice, setNotice] = useState('')
@@ -277,6 +277,10 @@ export function AssistantPage({ projects, initialProjectId }: { projects: Projec
       setHasKey(hasKey)
       setConfigured(true)
       setNotice(usedToday + ' requests used today.')
+      if (draft) {
+        const response = await tools.ask({ prompt: draft, projectId: initialProjectId, activityId: folderId })
+        setAnswer(response)
+      }
     })
   }, [])
   async function save(event: FormEvent) {
@@ -293,7 +297,7 @@ export function AssistantPage({ projects, initialProjectId }: { projects: Projec
     <h1>Ask AI</h1>
     <form className="panel" onSubmit={event => {
       event.preventDefault()
-      void run(() => tools.ask({ prompt, projectId: projectId || undefined })).then(result => { if (result) setAnswer(result) })
+      void run(() => tools.ask({ prompt, projectId: projectId || undefined, activityId: projectId === initialProjectId ? folderId : undefined })).then(result => { if (result) setAnswer(result) })
     }}>
       <label>Question or drafting request<textarea rows={4} value={prompt} maxLength={12_000} required onChange={event => setPrompt(event.target.value)} /></label>
       <label>Project context to share<select value={projectId} onChange={event => setProjectId(event.target.value)}>

@@ -1,3 +1,4 @@
+import { openItem, parents } from './navigation.tsx'
 import { useState, type FormEvent } from 'react'
 import {
   activityInput, statuses, type Activity, type ActivityEdit, type OfficeKind, type Workspace,
@@ -12,8 +13,8 @@ function fields(activity: Activity): ActivityEdit {
   return edit
 }
 
-export function ActivitiesPage({ data, onChange, initialProjectId }: {
-  data: Workspace; onChange: (next: Workspace) => void; initialProjectId?: string
+export function ActivitiesPage({ data, onChange, initialProjectId, folderId, embedded = false }: {
+  data: Workspace; onChange: (next: Workspace) => void; initialProjectId?: string; folderId?: string; embedded?: boolean
 }) {
   const [selection, setSelection] = useState(initialProjectId ?? data.projects[0]?.id ?? '')
   const [mode, setMode] = useState<ActivityKind | 'choose' | 'details' | null>(null)
@@ -22,7 +23,7 @@ export function ActivitiesPage({ data, onChange, initialProjectId }: {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const project = data.projects.find(item => item.id === selection)
-  const activities = data.activities.filter(item => item.projectId === project?.id)
+  const activities = data.activities.filter(item => item.projectId === project?.id && item.parentActivityId === folderId)
   const visible = activities.filter(item => [item.title, item.description, item.assignee]
     .some(value => value.toLowerCase().includes(search.trim().toLowerCase())))
   const edited = mode === 'details' ? activities.find(item => item.id === selectedId) : undefined
@@ -48,15 +49,16 @@ export function ActivitiesPage({ data, onChange, initialProjectId }: {
   function open(activity: Activity) {
     if (activity.file && window.activityTab) {
       void run(() => window.activityTab!(activity.projectId, activity.id))
-    } else openDetails(activity)
+    } else if (embedded) void openItem(activity)
+    else openDetails(activity)
   }
 
   async function createFile(title: string, kind?: OfficeKind) {
     if (!project) return
     await run(async () => {
       const result = await window.workspace.createFileActivity(kind
-        ? { mode: 'create', projectId: project.id, title, kind }
-        : { mode: 'import', projectId: project.id })
+        ? { mode: 'create', projectId: project.id, parentActivityId: folderId, title, kind }
+        : { mode: 'import', projectId: project.id, parentActivityId: folderId })
       if (!result) return
       onChange(result.data)
       setMode(null)
@@ -71,7 +73,7 @@ export function ActivitiesPage({ data, onChange, initialProjectId }: {
     const { checklist, ...rest } = Object.fromEntries(new FormData(event.currentTarget))
     const items = String(checklist ?? '').split(/\r?\n/).map(line => line.trim()).filter(Boolean)
       .map(line => ({ title: line.replace(/^\[[ xX]\]\s*/, ''), complete: /^\[[xX]\]/.test(line) }))
-    const input = activityInput.safeParse({ ...rest, projectId: project.id, checklist: items })
+    const input = activityInput.safeParse({ ...rest, parentActivityId: 'parentActivityId' in rest ? rest.parentActivityId || undefined : folderId, projectId: project.id, checklist: items })
     if (!input.success) { setError('Check the activity fields and checklist.'); return }
     void run(async () => {
       onChange(await window.workspace.saveActivity(edited ? { ...input.data, id: edited.id, version: edited.version } : input.data))
@@ -80,8 +82,8 @@ export function ActivitiesPage({ data, onChange, initialProjectId }: {
     })
   }
 
-  return <main className="activities-page">
-    <header className="activities-header">
+  return <div className={embedded ? 'folder-contents' : 'activities-page'}>
+    {!embedded && <header className="activities-header">
       <div>
         <h1>{initialProjectId ? project?.title ?? 'Activities' : 'Activities'}</h1>
         {initialProjectId && (project?.objective
@@ -95,22 +97,22 @@ export function ActivitiesPage({ data, onChange, initialProjectId }: {
           {data.projects.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
         </select>
       </label>}
-    </header>
+    </header>}
     {!project && <p className="activities-empty">Create a project to start adding activities.</p>}
     {project && <section aria-label="Project activities">
       <div className="activities-list-header">
-        {initialProjectId && <h2>Activities</h2>}
+        {initialProjectId && <h2>{embedded ? 'Contents' : 'Activities'}</h2>}
         <div className="activities-list-controls">
           {activities.length > 0 && <input type="search" aria-label="Find an activity" placeholder="Find an activity"
             value={search} onChange={event => setSearch(event.target.value)} />}
-          <button type="button" disabled={busy} onClick={() => { setError(''); setMode(mode === 'choose' ? null : canOpenTabs ? 'choose' : 'task') }}
+          <button type="button" disabled={busy} onClick={() => { setError(''); setMode(mode === 'choose' || mode === 'task' ? null : embedded ? 'task' : canOpenTabs ? 'choose' : 'task') }}
             aria-expanded={mode !== null && mode !== 'details'}>New activity</button>
         </div>
       </div>
       {mode === 'choose' && <section className="activity-types panel" aria-label="Choose an activity type">
         {(Object.keys(activityLabels) as ActivityKind[]).map(kind => <button key={kind} type="button" className="secondary"
           disabled={busy} onClick={() => { setMode(kind); setError('') }}>
-          <span aria-hidden="true" className={'activity-mark ' + kind}>{marks[kind]}</span>{activityLabels[kind]}
+          <span aria-hidden="true" className={'activity-mark ' + kind}>{marks[kind]}</span>{(embedded && kind === 'task' ? 'Activity folder' : activityLabels[kind])}
         </button>)}
         <button className="secondary" type="button" disabled={busy} onClick={() => void createFile('')}>Add existing file</button>
       </section>}
@@ -127,13 +129,18 @@ export function ActivitiesPage({ data, onChange, initialProjectId }: {
       </form>}
       {(mode === 'task' || edited) && <section className="panel activity-compose" key={edited?.id ?? 'new-task'}>
         <form onSubmit={saveTask}>
-          <h2>{edited ? 'Activity details' : 'New task'}</h2>
+          <h2>{edited ? 'Activity details' : embedded ? 'New activity' : 'New task'}</h2>
           <label>Name<input name="title" required maxLength={120} autoFocus defaultValue={edited?.title} /></label>
           <label>Description<textarea name="description" maxLength={6000} defaultValue={edited?.description} /></label>
           <div className="form-grid">
             <label>Status<select name="status" defaultValue={edited?.status}>{statuses.map(value => <option key={value}>{value}</option>)}</select></label>
             <label>Due date<input name="deadline" type="date" defaultValue={edited?.deadline} /></label>
           </div>
+          {embedded && edited && <label>Location<select name="parentActivityId" defaultValue={edited.parentActivityId ?? ''}>
+            <option value="">{project.title}</option>
+            {data.activities.filter(a => a.projectId === project.id && !a.file && !parents(data.activities, a.id, n => n.parentActivityId).some(p => p.id === edited.id)).map(a =>
+              <option key={a.id} value={a.id}>{parents(data.activities, a.id, n => n.parentActivityId).map(n => n.title).join(' / ')}</option>)}
+          </select></label>}
           <details className="activity-extra">
             <summary>Additional details</summary>
             <div className="form-grid">
@@ -148,7 +155,7 @@ export function ActivitiesPage({ data, onChange, initialProjectId }: {
           </details>
           <div className="actions">
             <button type="button" className="secondary" disabled={busy} onClick={() => setMode(null)}>Close</button>
-            <button disabled={busy}>{edited ? 'Save details' : 'Create task'}</button>
+            <button disabled={busy}>{edited ? 'Save details' : embedded ? 'Create activity' : 'Create task'}</button>
           </div>
         </form>
         {edited && <section className="activity-discussion">
@@ -177,7 +184,7 @@ export function ActivitiesPage({ data, onChange, initialProjectId }: {
                 {activity.assignee ? ' · ' + activity.assignee : ''}</small></span>
             </button>
             <span className="activity-status" data-status={activity.status}>{activity.status}</span>
-            {activity.file && canOpenTabs && <button className="secondary activity-details" aria-label={'Details for ' + activity.title}
+            {(embedded || activity.file && canOpenTabs) && <button className="secondary activity-details" aria-label={'Details for ' + activity.title}
               type="button" onClick={() => openDetails(activity)}>Details</button>}
           </li>
         })}
@@ -195,5 +202,5 @@ export function ActivitiesPage({ data, onChange, initialProjectId }: {
         <button disabled={busy}>Save categories</button>
       </form>
     </details>}
-  </main>
+  </div>
 }

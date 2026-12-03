@@ -2,7 +2,9 @@
 
 AI Workspace is a Windows-first desktop workspace for organizations. Set up a local organization and its theme, organize projects and activities, and use the browser, office library, media tools, and optional assistant from the same workspace.
 
-The Chromium preview opens the workspace on New Tab and opens each project in a separate browser window. Add a task, document, spreadsheet, or presentation from the project's activity list. File activities open in native Chromium tabs and save to the local project folder. The preview runs the LibreOffice editor in Chromium through WebAssembly.
+Home opens on every new Chromium tab. Start a Writer document, spreadsheet, or presentation in My files, or open a project and create it inside an activity. Projects can contain subprojects. Activity details include a location selector for organizing files and tasks. The editors run LibreOffice locally and offer a compact toolbar with access to the full Office controls.
+
+Use Ctrl+K in the workspace to search. Enter a URL, a project or file name, or a question. Suggestions show where Enter will take you. Use `find:`, `google:`, or `ai:` to choose a destination explicitly. From a website, type `ws` in the Chromium address bar and press Tab to enter a workspace query.
 
 ## Run locally
 

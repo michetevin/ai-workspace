@@ -5,6 +5,7 @@ type Invoke = <T>(channel: string, input?: unknown) => Promise<T>
 
 export const workspaceApi = (invoke: Invoke): WorkspaceApi => ({
   snapshot: () => invoke('workspace:snapshot'),
+  homeFiles: () => invoke('workspace:home-files'),
   setup: input => invoke('workspace:setup', input),
   addProject: input => invoke('workspace:add-project', input),
   editProject: input => invoke('workspace:edit-project', input),

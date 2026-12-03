@@ -17,7 +17,7 @@ export class WorkspaceStore {
     try {
       this.#db.exec('PRAGMA foreign_keys = ON; PRAGMA trusted_schema = OFF;')
       const schema = this.#db.prepare('PRAGMA user_version').get()?.user_version
-      if (schema !== 0 && schema !== 1 && schema !== 2 && schema !== 3) throw new Error('This workspace requires a newer application.')
+      if (schema !== 0 && schema !== 1 && schema !== 2 && schema !== 3 && schema !== 4) throw new Error('This workspace requires a newer application.')
       if (schema === 0) this.#transaction(() => this.#db.exec(`
         CREATE TABLE organization (
           slot INTEGER PRIMARY KEY CHECK (slot = 1), id TEXT NOT NULL UNIQUE,
@@ -63,6 +63,11 @@ export class WorkspaceStore {
         ) STRICT;
         PRAGMA user_version = 3;
       `))
+      if (schema < 4) this.#transaction(() => this.#db.exec(`
+        ALTER TABLE project ADD COLUMN parentId TEXT;
+        CREATE TABLE opened_file (sequence INTEGER PRIMARY KEY, activityId TEXT NOT NULL UNIQUE REFERENCES activity_file(activityId));
+        PRAGMA user_version = 4;
+      `))
       this.#db.exec('PRAGMA journal_mode = WAL;')
     } catch (error) {
       this.#db.close()
@@ -76,9 +81,9 @@ export class WorkspaceStore {
     const organization = this.#organization()
     if (!organization) return { version: this.#version, organization, projects: [], activities: [], categories: initialCategories, recent: [] }
     const projects = this.#db.prepare(`
-      SELECT id, title, objective, deadline, status, version FROM project
+      SELECT id, title, objective, deadline, status, version, parentId FROM project
       WHERE organizationId = ? ORDER BY rowid DESC
-    `).all(organization.id).map(row => projectEdit.parse(row))
+    `).all(organization.id).map(row => projectEdit.parse({ ...row, parentId: row.parentId ?? undefined }))
     const recent = this.#db.prepare(`
       SELECT id, action, subject, occurredAt FROM audit
       WHERE organizationId = ? ORDER BY id DESC LIMIT 20
@@ -93,7 +98,8 @@ export class WorkspaceStore {
       ...(row.name ? { file: activityFile.parse({ kind: row.kind, name: row.name }) } : {}),
       comments: comments.all(row.id) as Activity['comments'],
     }))
-    return { version: this.#version, organization, projects, activities, categories: this.#categories(organization.id), recent }
+    const recentFileIds = this.#db.prepare('SELECT activityId FROM opened_file ORDER BY sequence DESC LIMIT 30').all().map(row => String(row.activityId))
+    return { version: this.#version, organization, projects, activities, recentFileIds, categories: this.#categories(organization.id), recent }
   }
 
   ready() { return Boolean(this.#organization()) }
@@ -103,7 +109,7 @@ export class WorkspaceStore {
     const copy = new DatabaseSync(path, { readOnly: true })
     try {
       if (copy.prepare('PRAGMA integrity_check').get()?.integrity_check !== 'ok' ||
-        copy.prepare('PRAGMA user_version').get()?.user_version !== 3) throw new Error('Database backup failed validation.')
+        copy.prepare('PRAGMA user_version').get()?.user_version !== 4) throw new Error('Database backup failed validation.')
     } finally { copy.close() }
   }
 
@@ -122,14 +128,25 @@ export class WorkspaceStore {
     return this.snapshot()
   }
 
+  markOpened(id: string) {
+    this.#db.prepare('INSERT OR REPLACE INTO opened_file(activityId) VALUES (?)').run(id)
+  }
+
+  ensureHomeFiles() {
+    const id = this.#requireOrganization()
+    this.#db.prepare(`INSERT OR IGNORE INTO project(id, organizationId, title, objective, deadline, status, version)
+      VALUES (?, ?, 'My files', '', '', 'In progress', 1)`).run(id, id)
+  }
+
   addProject(input: unknown): Workspace {
     const data = projectInput.parse(input)
     this.#transaction(() => {
       const organizationId = this.#requireOrganization()
+      if (data.parentId) this.#requireProject(organizationId, data.parentId)
       this.#db.prepare(`
-        INSERT INTO project (id, organizationId, title, objective, deadline, status, version)
-        VALUES (?, ?, ?, ?, ?, ?, 1)
-      `).run(randomUUID(), organizationId, data.title, data.objective, data.deadline, data.status)
+        INSERT INTO project (id, organizationId, title, objective, deadline, status, version, parentId)
+        VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+      `).run(randomUUID(), organizationId, data.title, data.objective, data.deadline, data.status, data.parentId ?? null)
       this.#audit(organizationId, 'Project created', data.title)
     })
     return this.snapshot()
@@ -155,12 +172,12 @@ export class WorkspaceStore {
     this.#transaction(() => {
       const org = this.#requireOrganization()
       this.#db.prepare(`
-        INSERT INTO project(id, organizationId, title, objective, deadline, status, version)
-        VALUES (?, ?, ?, ?, ?, ?, 1)
+        INSERT INTO project(id, organizationId, title, objective, deadline, status, version, parentId)
+        VALUES (?, ?, ?, ?, ?, ?, 1, ?)
         ON CONFLICT(id) DO UPDATE SET title=excluded.title, objective=excluded.objective,
-          deadline=excluded.deadline, status=excluded.status, version=project.version+1
+          deadline=excluded.deadline, status=excluded.status, parentId=excluded.parentId, version=project.version+1
         WHERE project.organizationId=excluded.organizationId
-      `).run(projectId, org, data.title, data.objective, data.deadline, data.status)
+      `).run(projectId, org, data.title, data.objective, data.deadline, data.status, data.parentId ?? null)
       this.#audit(org, 'Shared project received', data.title)
     })
   }
@@ -170,6 +187,7 @@ export class WorkspaceStore {
     this.#transaction(() => {
       const organizationId = this.#requireOrganization()
       this.#requireProject(organizationId, data.projectId)
+      this.#validateFolder(data.projectId, data.parentActivityId, 'id' in data ? data.id : undefined)
       const { projectId, ...value } = data
       if ('id' in data) {
         const { id, version, ...activity } = data
@@ -187,13 +205,14 @@ export class WorkspaceStore {
     return this.snapshot()
   }
 
-  addFileActivity(id: string, projectId: string, title: string, file: unknown): Workspace {
+  addFileActivity(id: string, projectId: string, title: string, file: unknown, parentActivityId?: string): Workspace {
     const { kind, name } = activityFile.parse(file)
     this.#transaction(() => {
       const organizationId = this.#requireOrganization()
       this.#requireProject(organizationId, projectId)
+      this.#validateFolder(projectId, parentActivityId)
       const { projectId: _project, ...data } = activityInput.parse({
-        projectId, title, description: '', category: this.#categories(organizationId)[0], assignee: '',
+        projectId, parentActivityId, title, description: '', category: this.#categories(organizationId)[0], assignee: '',
         status: 'In progress', deadline: '', link: '', checklist: [],
       })
       this.#insertActivity(z.uuid().parse(id), organizationId, projectId, data)
@@ -201,6 +220,19 @@ export class WorkspaceStore {
       this.#audit(organizationId, 'Activity created', data.title)
     })
     return this.snapshot()
+  }
+
+  #validateFolder(projectId: string, parent: string | undefined, id?: string) {
+    const seen = new Set([id])
+    const lookup = this.#db.prepare(`SELECT json_extract(a.data, '$.parentActivityId') AS parent FROM activity a
+      LEFT JOIN activity_file f ON f.activityId=a.id WHERE a.id=? AND a.projectId=? AND f.activityId IS NULL`)
+    while (parent) {
+      if (seen.has(parent)) throw new Error('An activity cannot contain itself.')
+      seen.add(parent)
+      const row = lookup.get(parent, projectId)
+      if (!row) throw new Error('The activity folder is unavailable.')
+      parent = row.parent ? String(row.parent) : undefined
+    }
   }
 
   #insertActivity(id: string, organizationId: string, projectId: string, data: unknown) {

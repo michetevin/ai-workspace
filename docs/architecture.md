@@ -39,7 +39,7 @@ Setup and project mutations commit their audit record in the same SQLite transac
 
 ## Local data and build
 
-Electron's `userData` path on Windows contains `workspace.sqlite`, browser state, provider and team configuration, and project folders. Schema 3 adds file records to existing activities. A file activity stores its data in `projects/<project-id>/files/<activity-id>/`. Back up those folders alongside the database. API and member keys use Windows credential encryption.
+Electron's `userData` path on Windows contains `workspace.sqlite`, browser state, provider and team configuration, and project folders. Schema 4 adds project parent IDs and a local history of opened files. Activity records may reference a parent activity in the same project. My files uses the organization's ID as a local storage location and is excluded from project sync. A file activity stores its data in `projects/<project-id>/files/<activity-id>/`. Back up those folders alongside the database. API and member keys use Windows credential encryption.
 
 The LibreOffice browser runtime executes on an isolated loopback origin. The extension sends only the activity file to that frame and checks the frame and origin of the save response. The editor receives neither workspace credentials nor access to the application bridge.
 

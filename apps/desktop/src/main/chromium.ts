@@ -14,11 +14,13 @@ const origin = 'chrome-extension://' + extensionId
 const manifest = {
   manifest_version: 3,
   name: 'AI Workspace',
-  version: '0.3.0',
+  version: '0.4.0',
   key,
-  permissions: ['storage'],
+  icons: { 128: 'workspace-icon.png' },
+  permissions: ['storage', 'tabs'],
+  omnibox: { keyword: 'ws' },
   background: { service_worker: 'startup.js' },
-  chrome_url_overrides: { newtab: 'index.html' },
+  chrome_url_overrides: { newtab: 'newtab.html' },
   host_permissions: ['http://127.0.0.1/*'],
   cross_origin_embedder_policy: { value: 'require-corp' },
   cross_origin_opener_policy: { value: 'same-origin' },
@@ -134,13 +136,13 @@ export async function launchChromium(
       writeFile(join(extension, 'connection.json'), JSON.stringify({
         url: 'http://' + address + '/invoke', token, editor: hasEditor ? 'http://' + address + '/editor/index.html' : null,
       })),
-      ...['index.html', 'workspace.css', 'workspace.js', 'chromium-bridge.js', 'office.html', 'office-tab.js', 'startup.js'].map(file =>
+      ...['index.html', 'workspace-icon.png', 'newtab.html', 'newtab.js', 'workspace.css', 'workspace.js', 'chromium-bridge.js', 'office.html', 'office-tab.js', 'startup.js'].map(file =>
         copyFile(join(assets, file), join(extension, file))),
     ])
     const browserArgs = [
       '--user-data-dir=' + join(profile, 'chromium-profile'),
       '--disable-extensions-except=' + extension, '--load-extension=' + extension,
-      '--no-first-run', '--no-default-browser-check',
+      '--disable-features=NtpFooter', '--no-first-run', '--no-default-browser-check',
       ...(debug ? ['--remote-debugging-port=0'] : []),
       '--new-window', 'chrome://newtab/',
     ]

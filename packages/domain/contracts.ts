@@ -16,6 +16,7 @@ export type Organization = Setup & { id: string }
 
 export const statuses = ['Planned', 'In progress', 'Complete'] as const
 export const projectInput = z.strictObject({
+  parentId: z.uuid().optional(),
   title,
   objective: z.string().trim().max(4000),
   deadline: z.union([z.iso.date(), z.literal('')]),
@@ -29,6 +30,7 @@ export type ProjectInput = z.infer<typeof projectInput>
 export type Project = z.infer<typeof projectEdit>
 
 export const activityInput = z.strictObject({
+  parentActivityId: z.uuid().optional(),
   projectId: z.uuid(), title, description: z.string().trim().max(6000),
   category: title, assignee: z.string().trim().max(120),
   status: z.enum(statuses), deadline: projectInput.shape.deadline,
@@ -46,8 +48,8 @@ export const activityFileName = z.string().min(5).max(170)
 export const activityFile = z.strictObject({ kind: officeKind, name: activityFileName })
 export const activityFileTarget = z.strictObject({ projectId: z.uuid(), id: z.uuid() })
 export const newFileActivity = z.discriminatedUnion('mode', [
-  z.strictObject({ mode: z.literal('create'), projectId: z.uuid(), title, kind: officeKind }),
-  z.strictObject({ mode: z.literal('import'), projectId: z.uuid() }),
+  z.strictObject({ mode: z.literal('create'), parentActivityId: z.uuid().optional(), projectId: z.uuid(), title, kind: officeKind }),
+  z.strictObject({ mode: z.literal('import'), parentActivityId: z.uuid().optional(), projectId: z.uuid() }),
 ])
 export const activityFileLimit = 20 * 1024 * 1024
 export const activityFileWrite = activityFileTarget.extend({
@@ -68,11 +70,13 @@ export type Workspace = {
   projects: Project[]
   activities: Activity[]
   categories: string[]
+  recentFileIds?: string[]
   recent: AuditEntry[]
 }
 
 export interface WorkspaceApi {
   snapshot(): Promise<Workspace>
+  homeFiles(): Promise<Workspace>
   setup(input: Setup): Promise<Workspace>
   addProject(input: ProjectInput): Promise<Workspace>
   editProject(input: Project): Promise<Workspace>

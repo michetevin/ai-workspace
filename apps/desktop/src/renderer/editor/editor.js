@@ -34,6 +34,9 @@ function initialize() {
         filePath = '/tmp/workspace-activity.' + extension.toLowerCase()
         globalThis.FS.writeFile(filePath, new Uint8Array(bytes))
         officePort.postMessage({ type: 'open', path: filePath })
+      } else if (ready && (type === 'command' || type === 'layout')) {
+        officePort.postMessage({ type, value: event.data.value })
+        canvas.focus()
       } else if (type === 'save-file' && ready) {
         officePort.postMessage({ type: 'save' })
       }
@@ -42,6 +45,11 @@ function initialize() {
     }
   })
   addEventListener('keydown', event => {
+    if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'k') {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      send('workspace-search')
+    }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
       event.preventDefault()
       event.stopImmediatePropagation()
@@ -64,6 +72,11 @@ function initialize() {
           dispatchEvent(new Event('resize'))
           send('editor-ready')
         }
+        if (data.type === 'layout') {
+          send('editor-layout', { full: data.full })
+          dispatchEvent(new Event('resize'))
+        }
+        if (data.type === 'tool-error') send('editor-error', { message: 'This tool is unavailable for the current selection.' })
         if (data.type === 'modified') send('editor-modified', { editVersion: data.editVersion })
         if (data.type === 'save-error' || data.type === 'open-error') {
           send('editor-error', { message: data.type === 'save-error'

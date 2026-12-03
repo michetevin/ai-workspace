@@ -7,6 +7,7 @@ import {
 import type { OfficeSession } from '../../../../packages/sync/contract.ts'
 import './workspace.css'
 import { AssistantPage, BrowserPage, MediaPage, OfficePage, SyncPage, UpdatesPage } from './tools.tsx'
+import { Workbench } from './workbench.tsx'
 import { ActivitiesPage } from './activities.tsx'
 import { ActivityDocument } from './activity-document.tsx'
 
@@ -250,10 +251,11 @@ function Application() {
     const activity = data.activities.find(item => item.id === route.get('activity') && item.projectId === project?.id)
     return activity?.file && project
       ? <div className="shell" style={palette(data.organization?.branding ?? neutralBrand)} data-theme={data.organization?.branding.theme}>
-        <ActivityDocument activity={activity} project={project} />
+        <ActivityDocument activity={activity} project={project} data={data} />
       </div>
       : <main className="startup" role="alert">This activity is unavailable.</main>
   }
+  if (data.organization && window.activityTab) return <Workbench data={data} onChange={setData} style={palette(data.organization.branding)} />
   return data.organization ? <Projects data={data} onChange={setData} /> : <SetupWizard onReady={setData} />
 }
 

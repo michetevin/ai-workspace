@@ -99,7 +99,7 @@ test('existing activities survive migration and file activity saves reject stale
   })
   original.close()
   const previousVersion = new DatabaseSync(path)
-  previousVersion.exec('DROP TABLE activity_file; PRAGMA user_version = 2;')
+  previousVersion.exec('DROP TABLE opened_file; ALTER TABLE project DROP COLUMN parentId; DROP TABLE activity_file; PRAGMA user_version = 2;')
   previousVersion.close()
 
   const migrated = new WorkspaceStore(path, '0.3.0')
@@ -124,4 +124,32 @@ test('existing activities survive migration and file activity saves reject stale
     try { assert.deepEqual(reopened.snapshot().activities[0].file, file) }
     finally { reopened.close() }
   } finally { migrated.close(); rmSync(directory, { recursive: true, force: true }) }
+})
+
+test('nested folders preserve file identity, reject cycles, and keep a single Home location', () => {
+  const store = new WorkspaceStore(':memory:', '0.4.0')
+  try {
+    const org = store.setup(organization).organization!
+    store.ensureHomeFiles()
+    store.ensureHomeFiles()
+    assert.deepEqual(store.snapshot().projects.map(p => p.id), [org.id])
+    const [root] = store.addProject(project).projects
+    const [child] = store.addProject({ ...project, title: 'Quarter', parentId: root.id }).projects
+    assert.equal(child.parentId, root.id)
+    const task = { projectId: child.id, title: 'Review', description: '', status: 'Planned',
+      assignee: '', category: 'Communication', deadline: '', link: '', checklist: [] }
+    const [folder] = store.saveActivity(task).activities
+    const [nested] = store.saveActivity({ ...task, title: 'Notes', parentActivityId: folder.id }).activities
+    const file = { kind: 'document', name: 'Agenda.odt' }
+    const id = randomUUID()
+    store.addFileActivity(id, child.id, 'Agenda', file, nested.id)
+    assert.throws(() => store.addFileActivity(randomUUID(), root.id, 'Other', file, nested.id), /unavailable/)
+    assert.throws(() => store.saveActivity({ ...task, id: folder.id, version: folder.version, parentActivityId: nested.id }), /itself/)
+    store.markOpened(id)
+    const second = randomUUID()
+    store.addFileActivity(second, org.id, 'Brief', file)
+    store.markOpened(second)
+    store.markOpened(id)
+    assert.deepEqual(store.snapshot().recentFileIds, [id, second])
+  } finally { store.close() }
 })

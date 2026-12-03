@@ -75,7 +75,7 @@ export interface ToolApi {
   convertMedia(profile: 'mp4' | 'wav'): Promise<boolean>
   provider(): Promise<ProviderStatus | null>
   saveProvider(input: ProviderInput): Promise<ProviderStatus>
-  ask(input: { prompt: string; projectId?: string }): Promise<string>
+  ask(input: { prompt: string; activityId?: string; projectId?: string }): Promise<string>
   testProvider(): Promise<string>
   syncStatus(): Promise<SyncStatus | null>
   syncConfigure(input: SyncInput): Promise<SyncStatus | null>

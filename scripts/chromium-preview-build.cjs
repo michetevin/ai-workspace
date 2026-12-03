@@ -26,5 +26,7 @@ module.exports = {
     { from: resolve(browser), to: 'chromium', filter: ['**/*', '!setup.exe', '!interactive_ui_tests.exe'] },
     { from: resolve(office), to: 'zeta-office', filter: officeFiles },
   ],
+  win: { ...build.win, icon: 'apps/desktop/workspace.ico' },
+  nsis: { ...build.nsis, installerIcon: 'apps/desktop/workspace.ico', uninstallerIcon: 'apps/desktop/workspace.ico' },
   artifactName: '${productName} Setup ${version}.${ext}',
 }
