@@ -34,6 +34,8 @@ function initialize() {
         filePath = '/tmp/workspace-activity.' + extension.toLowerCase()
         globalThis.FS.writeFile(filePath, new Uint8Array(bytes))
         officePort.postMessage({ type: 'open', path: filePath })
+      } else if(ready && type==='live-exchange') {
+        officePort.postMessage({type,request:event.data.request,expected:event.data.expected,desired:event.data.desired})
       } else if (ready && (type === 'command' || type === 'layout')) {
         officePort.postMessage({ type, value: event.data.value })
         canvas.focus()
@@ -72,6 +74,7 @@ function initialize() {
           dispatchEvent(new Event('resize'))
           send('editor-ready')
         }
+        if(data.type==='live-result') send('live-result',data)
         if (data.type === 'layout') {
           send('editor-layout', { full: data.full })
           dispatchEvent(new Event('resize'))

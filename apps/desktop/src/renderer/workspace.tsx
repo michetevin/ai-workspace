@@ -7,6 +7,7 @@ import {
 import type { OfficeSession } from '../../../../packages/sync/contract.ts'
 import './workspace.css'
 import { AssistantPage, BrowserPage, MediaPage, OfficePage, SyncPage, UpdatesPage } from './tools.tsx'
+import { BrandSettings } from './brand-settings.tsx'
 import { Workbench } from './workbench.tsx'
 import { ActivitiesPage } from './activities.tsx'
 import { ActivityDocument } from './activity-document.tsx'
@@ -35,9 +36,9 @@ function formatError(error: unknown) {
 }
 
 function SetupWizard({ onReady }: { onReady: (data: Workspace) => void }) {
-  const [step, setStep] = useState(0)
+
   const [details, setDetails] = useState({ name: '', type: '', language: 'en', region: '', administrator: '', email: '' })
-  const [branding, setBranding] = useState(neutralBrand)
+  const branding = neutralBrand
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const labels = { name: 'Organization name', type: 'Organization type', language: 'Language code', region: 'Country or region code', administrator: 'Administrator name', email: 'Administrator email' }
@@ -51,7 +52,6 @@ function SetupWizard({ onReady }: { onReady: (data: Workspace) => void }) {
       setError(field && field in labels ? 'Check the value for ' + labels[field as keyof typeof labels] + '.' : 'Check the brand settings.')
       return
     }
-    if (step === 0) { setStep(1); return }
     setBusy(true)
     try { onReady(await window.workspace.setup(input.data)) }
     catch (failure) { setError(formatError(failure)) }
@@ -61,8 +61,8 @@ function SetupWizard({ onReady }: { onReady: (data: Workspace) => void }) {
   return <main className="setup" style={palette(branding)} data-theme={branding.theme}>
     <form className="panel setup-form" onSubmit={submit}>
       <p className="gutter-label">Workspace setup</p>
-      <h1>{step === 0 ? 'Create your organization' : 'Choose your workspace theme'}</h1>
-      {step === 0 ? <div className="form-grid">
+      <h1>Create your organization</h1>
+      <div className="form-grid">
         {(Object.keys(details) as Array<keyof typeof details>).map(field =>
           <label key={field}>{labels[field]}
             <input required value={details[field]} type={field === 'email' ? 'email' : 'text'}
@@ -71,26 +71,10 @@ function SetupWizard({ onReady }: { onReady: (data: Workspace) => void }) {
               onChange={event => setDetails({ ...details, [field]: field === 'region' ? event.target.value.toUpperCase() : event.target.value })} />
           </label>
         )}
-      </div> : <>
-        <div className="form-grid">
-          {(['primary', 'secondary', 'accent'] as const).map(color =>
-            <label className="capitalize" key={color}>{color} color
-              <input type="color" value={branding[color]} onChange={event => setBranding({ ...branding, [color]: event.target.value })} />
-            </label>
-          )}
-          <label>Appearance<select value={branding.theme} onChange={event => setBranding({ ...branding, theme: event.target.value as Branding['theme'] })}>
-            <option value="light">Light</option><option value="dark">Dark</option>
-          </select></label>
-          <label>Typeface<select value={branding.typography} onChange={event => setBranding({ ...branding, typography: event.target.value as Branding['typography'] })}>
-            <option>Segoe UI</option><option>Arial</option><option>Georgia</option>
-          </select></label>
-        </div>
-        <div className="preview"><strong>{details.name}</strong><span>Projects</span></div>
-      </>}
+      </div>
       {error && <p role="alert" className="error">{error}</p>}
       <div className="actions">
-        {step > 0 && <button type="button" className="secondary" onClick={() => setStep(0)} disabled={busy}>Back</button>}
-        <button disabled={busy}>{step === 0 ? 'Continue to branding' : 'Create local workspace'}</button>
+        <button disabled={busy}>Create local workspace</button>
       </div>
     </form>
   </main>
@@ -165,7 +149,7 @@ function Projects({ data, onChange }: { data: Workspace; onChange: (data: Worksp
     {section === 'Office' && <OfficePage projectId={active?.id} />}
     {section === 'Media tools' && <MediaPage />}
     {section === 'Team sync' && <SyncPage onChange={onChange} />}
-    {section === 'Settings' && <UpdatesPage />}
+    {section === 'Settings' && <><BrandSettings data={data} onChange={onChange}/><UpdatesPage /></>}
     {section === 'Ask AI' && <AssistantPage projects={data.projects} initialProjectId={active?.id} />}
     {section === 'Projects' && <main className="projects-home">
       <header className="projects-header">
@@ -243,6 +227,10 @@ function Application() {
   useEffect(() => {
     window.workspace.snapshot().then(setData).catch(failure => setError(formatError(failure)))
   }, [])
+  useEffect(() => {
+    const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
+    if (icon) icon.href = data?.organization?.branding.logo ?? '/workspace-icon.png'
+  }, [data?.organization?.branding.logo])
   if (error) return <main className="startup" role="alert">{error}</main>
   if (!data) return <main className="startup" role="status">Opening workspace…</main>
   const route = new URLSearchParams(location.search)

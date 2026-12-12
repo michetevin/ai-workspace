@@ -14,7 +14,7 @@ const origin = 'chrome-extension://' + extensionId
 const manifest = {
   manifest_version: 3,
   name: 'AI Workspace',
-  version: '0.4.0',
+  version: '0.5.0',
   key,
   icons: { 128: 'workspace-icon.png' },
   permissions: ['storage', 'tabs'],

@@ -88,3 +88,29 @@
 .document-workspace {--tint:color-mix(in srgb,var(--brand) 10%,var(--surface))}
 .timeline .timeline-open {background:transparent;border:0;color:var(--text);padding:0;text-align:left;font-size:13px}
 .timeline .timeline-open:hover {text-decoration:underline}
+
+.brand-sample { display:flex; gap:12px; align-items:center; border-left:4px solid; padding:8px 14px; margin-bottom:12px }
+.studio-brand strong { color:var(--secondary);overflow-wrap:anywhere }
+.studio-brand img { object-fit:contain }
+.priorities {border-radius:16px; border:1px solid var(--border); background:var(--surface); overflow:hidden}
+.priority-strip {display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+.priority-strip button {display:flex;align-items:center;gap:12px;background:transparent;color:var(--text);border:0;border-radius:0;padding:17px clamp(8px,1.6vw,24px);font-weight:550;font-size:14px}
+.priority-strip button+button {border-left:1px solid var(--border)}
+.priority-strip button:hover,.priority-strip button[aria-expanded=true],.priority-list a:hover {background:var(--tint)}
+.priority-strip strong {background:var(--tint);font-size:22px;line-height:1.2;min-width:42px;padding:7px;border-radius:12px;font-variant-numeric:tabular-nums}
+.priority-strip button:first-child strong {background:#ffede6;color:#9b3d20}
+.priority-strip button:nth-child(2) strong {background:#def4ec;color:#145343}
+.priority-strip button:last-child strong {background:#eeebff;color:#59479c}
+.priority-strip span:last-child {margin-left:auto;color:var(--muted);font-size:18px}
+.priority-list {max-height:285px;overflow:auto}
+.priority-list a,.priority-list p {display:grid;align-items:center;grid-template-columns:2fr 1fr auto auto;gap:14px;border-top:1px solid var(--border);padding:11px 22px;font-size:13px;color:var(--text);text-decoration:none;overflow-wrap:anywhere}
+.priority-list p {display:block;margin:0}
+.priority-list small {display:block;color:var(--muted);margin-top:3px}
+.priorities :focus-visible {outline:2px solid var(--text);outline-offset:-3px}
+.task-meter {display:flex;align-items:center;gap:9px;margin:13px 50px 0 15px;font-size:11px;color:var(--muted)}
+.task-meter progress {width:0;flex:1;height:7px;accent-color:var(--brand)}
+@media(max-width:850px){
+  .priority-strip button {flex-direction:column;gap:5px;font-size:12px;padding:12px 2px}
+  .priority-strip span:last-child {display:none}
+  .priority-list a {grid-template-columns:1fr auto;padding:10px 12px;gap:6px}
+}

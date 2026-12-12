@@ -48,7 +48,7 @@ export const activityFileName = z.string().min(5).max(170)
 export const activityFile = z.strictObject({ kind: officeKind, name: activityFileName })
 export const activityFileTarget = z.strictObject({ projectId: z.uuid(), id: z.uuid() })
 export const newFileActivity = z.discriminatedUnion('mode', [
-  z.strictObject({ mode: z.literal('create'), parentActivityId: z.uuid().optional(), projectId: z.uuid(), title, kind: officeKind }),
+  z.strictObject({ mode: z.literal('create'), parentActivityId: z.uuid().optional(), projectId: z.uuid(), title, kind: officeKind, rows:z.array(z.array(z.string().max(1500)).max(40)).max(120).optional() }),
   z.strictObject({ mode: z.literal('import'), parentActivityId: z.uuid().optional(), projectId: z.uuid() }),
 ])
 export const activityFileLimit = 20 * 1024 * 1024
@@ -60,7 +60,7 @@ export type NewFileActivity = z.infer<typeof newFileActivity>
 export type ActivityFile = z.infer<typeof activityFile>
 export type ActivityFileTarget = z.infer<typeof activityFileTarget>
 export type ActivityFileWrite = z.infer<typeof activityFileWrite>
-export type Activity = ActivityEdit & { file?: ActivityFile; comments: Array<{ text: string; author: string; at: string }> }
+export type Activity = ActivityEdit & { file?: ActivityFile; comments: Array<{ id: string; text: string; author: string; at: string }> }
 export const initialCategories = ['Communication', 'Accountability', 'Coordination']
 
 export type AuditEntry = { id: number; action: string; subject: string; occurredAt: string }
@@ -77,6 +77,7 @@ export type Workspace = {
 export interface WorkspaceApi {
   snapshot(): Promise<Workspace>
   homeFiles(): Promise<Workspace>
+  setBranding(input: Setup['branding']): Promise<Workspace>
   setup(input: Setup): Promise<Workspace>
   addProject(input: ProjectInput): Promise<Workspace>
   editProject(input: Project): Promise<Workspace>

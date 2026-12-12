@@ -4,6 +4,8 @@ AI Workspace is a Windows-first desktop workspace for organizations. Set up a lo
 
 Home opens on every new Chromium tab. Start a Writer document, spreadsheet, or presentation in My files, or open a project and create it inside an activity. Projects can contain subprojects. Activity details include a location selector for organizing files and tasks. The editors run LibreOffice locally and offer a compact toolbar with access to the full Office controls.
 
+On Home, select Overdue, Next 7 days (including today), or Unassigned to review open tasks across projects and subprojects. Select a task to change its owner, deadline, or status. Unassigned tasks can also appear in a deadline list. Progress on each project counts its direct tasks, excluding files.
+
 Use Ctrl+K in the workspace to search. Enter a URL, a project or file name, or a question. Suggestions show where Enter will take you. Use `find:`, `google:`, or `ai:` to choose a destination explicitly. From a website, type `ws` in the Chromium address bar and press Tab to enter a workspace query.
 
 ## Run locally

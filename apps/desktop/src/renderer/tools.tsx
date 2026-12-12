@@ -1,3 +1,5 @@
+import { applyPlan,parsePlan,type ActionPlan } from '../../../../packages/ai/actions.ts'
+import { TeamSettings } from './team-settings.tsx'
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import type { Project, Workspace } from '../../../../packages/domain/contracts.ts'
 import type { SharedDocument, SyncInput, SyncStatus } from '../../../../packages/sync/contract.ts'
@@ -264,6 +266,10 @@ export function AssistantPage({ projects, initialProjectId, folderId, draft = ''
   const [configured, setConfigured] = useState(false)
   const [hasKey, setHasKey] = useState(false)
   const [prompt, setPrompt] = useState(draft)
+  const [useTeam,setUseTeam]=useState(false)
+  const [connected,setConnected]=useState(false)
+  const [planned,setPlanned]=useState<ActionPlan>()
+  useEffect(()=>{void tools.syncStatus().then(state=>{setConnected(!!state);if(state)void tools.provider().then(p=>{if(!p)setUseTeam(true)})}).catch(()=>{})},[])
   const [projectId, setProjectId] = useState(initialProjectId ?? '')
   const [answer, setAnswer] = useState('')
   const [notice, setNotice] = useState('')
@@ -297,15 +303,22 @@ export function AssistantPage({ projects, initialProjectId, folderId, draft = ''
     <h1>Ask AI</h1>
     <form className="panel" onSubmit={event => {
       event.preventDefault()
-      void run(() => tools.ask({ prompt, projectId: projectId || undefined, activityId: projectId === initialProjectId ? folderId : undefined })).then(result => { if (result) setAnswer(result) })
+      void run(() => tools.ask({ prompt,team:useTeam, projectId: projectId || undefined, activityId: projectId === initialProjectId ? folderId : undefined })).then(result => { if (result) setAnswer(result) })
     }}>
-      <label>Question or drafting request<textarea rows={4} value={prompt} maxLength={12_000} required onChange={event => setPrompt(event.target.value)} /></label>
-      <label>Project context to share<select value={projectId} onChange={event => setProjectId(event.target.value)}>
+      {connected && <label>Provider<select value={useTeam?'team':'personal'} onChange={e=>{setUseTeam(e.target.value==='team');setPlanned(undefined)}}><option value="personal">Personal provider</option><option value="team">Team provider</option></select></label>}
+      <label>Question or instruction<textarea rows={4} value={prompt} maxLength={12_000} required onChange={event => {setPrompt(event.target.value);setPlanned(undefined)}} /></label>
+      <label>Project context to share<select value={projectId} onChange={event => {setProjectId(event.target.value);setPlanned(undefined)}}>
         <option value="">No project context</option>
         {projects.map(project => <option key={project.id} value={project.id}>{project.title}</option>)}
       </select></label>
       <p>Your question and any selected project context are sent to the configured provider.</p>
-      <div className="actions"><button disabled={busy || !configured}>Send question</button></div>
+      <div className="actions"><button disabled={busy || (!configured && !useTeam)}>Send question</button>
+        <button type="button" className="secondary" disabled={busy || !prompt.trim() || (!configured && !useTeam)} onClick={()=>void run(async()=>{
+          setPlanned(undefined);setAnswer('');setPlanned(parsePlan(await tools.ask({prompt,plan:true,team:useTeam,projectId:projectId||undefined,activityId:projectId===initialProjectId?folderId:undefined})))
+        })}>Plan workspace actions</button></div>
+      {planned && <section><h3>Review changes</h3><ol>{planned.steps.map((step,i)=><li key={i}><strong>{step.action}</strong> {Object.entries(step).filter(([k])=>k!=='action').map(([k,v])=><div key={k}>{k} · {typeof v==='string'?v:JSON.stringify(v)}</div>)}</li>)}</ol>
+        <button type="button" disabled={busy} onClick={()=>void run(async()=>{const plan=planned;setPlanned(undefined);setAnswer(await applyPlan(plan,window.workspace,await window.workspace.snapshot(),projectId||undefined,projectId===initialProjectId?folderId:undefined))})}>Apply these changes</button>
+        <button type="button" className="secondary" disabled={busy} onClick={()=>setPlanned(undefined)}>Discard</button></section>}
       {answer && <div className="ai-answer" aria-live="polite">{answer}</div>}
     </form>
     <form className="panel" onSubmit={event => void save(event)}>
@@ -405,6 +418,7 @@ export function SyncPage({ onChange }: { onChange: (data: Workspace) => void }) 
       <button disabled={!state || busy} onClick={() => void pull(() => tools.syncNow())}>Sync now</button>
     </div>
     <p>{state ? (state.lastSync ? 'Last sync ' + new Date(state.lastSync).toLocaleString() : 'Ready to sync') + ' · ' + state.pending + ' local changes' : 'Local workspace'}</p>
+    <TeamSettings state={state} onConnect={s=>{setState(s);if(s)setForm({endpoint:s.endpoint,team:s.team,automatic:s.automatic,token:''})}}/>
     {state?.error && <p className="error" role="status">{state.error}</p>}
     {state?.conflicts.map(conflict => <section className="panel" key={conflict.remote.id}>
       <h2>Project conflict</h2>
@@ -426,8 +440,8 @@ export function SyncPage({ onChange }: { onChange: (data: Workspace) => void }) 
         if (result) { setState(result); setForm({ ...form, token: '' }) }
       })
     }}>
-      <h2>Connect a Cloudflare team</h2>
-      <p>The team service receives project titles, objectives, statuses, and deadlines.</p>
+      <h2>Manual connection</h2>
+      <p>Use this option if your administrator issued a member token.</p>
       <label>Worker URL<input type="url" required value={form.endpoint} onChange={event => setForm({ ...form, endpoint: event.target.value })} /></label>
       <label>Team ID<input required value={form.team} onChange={event => setForm({ ...form, team: event.target.value })} /></label>
       <label>Member token<input type="password" maxLength={128} value={form.token} placeholder={state?.hasToken ? 'Token stored securely' : undefined}

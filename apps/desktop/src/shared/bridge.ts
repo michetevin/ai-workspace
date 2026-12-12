@@ -6,6 +6,7 @@ type Invoke = <T>(channel: string, input?: unknown) => Promise<T>
 export const workspaceApi = (invoke: Invoke): WorkspaceApi => ({
   snapshot: () => invoke('workspace:snapshot'),
   homeFiles: () => invoke('workspace:home-files'),
+  setBranding: input => invoke('workspace:branding', input),
   setup: input => invoke('workspace:setup', input),
   addProject: input => invoke('workspace:add-project', input),
   editProject: input => invoke('workspace:edit-project', input),
@@ -41,6 +42,9 @@ export const toolApi = (invoke: Invoke, browserChanged: ToolApi['browserChanged'
   saveProvider: input => invoke('tools:provider-save', input),
   ask: input => invoke('tools:ask', input),
   testProvider: () => invoke('tools:provider-test'),
+  enroll: input => invoke('tools:enroll',input),
+  team: input => invoke('tools:team',input),
+  room: input => invoke('tools:room',input),
   syncStatus: () => invoke('tools:sync-status'),
   syncConfigure: input => invoke('tools:sync-configure', input),
   syncNow: () => invoke('tools:sync-now'),

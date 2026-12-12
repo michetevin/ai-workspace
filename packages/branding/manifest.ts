@@ -3,6 +3,7 @@ import { z } from 'zod'
 const hexColor = z.string().regex(/^#[a-f0-9]{6}$/i)
 export const brandingManifest = z.strictObject({
   version: z.literal(1),
+  logo: z.string().max(48000).regex(/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/).optional(),
   primary: hexColor,
   secondary: hexColor,
   accent: hexColor,

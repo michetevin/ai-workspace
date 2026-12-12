@@ -1,6 +1,8 @@
+import { activityRoute } from './activities.ts'
 import { z } from 'zod'
 import { contentHash, documentName, fileLimit, sharedDocument, sharedProject, writeProject } from '../../packages/sync/contract.ts'
-import { collaboration, editorAvailable, officeRequest, sha256 } from './office.ts'
+import { authorize, teamRoute } from './team.ts'
+import { collaboration, editorAvailable, officeRequest } from './office.ts'
 
 export interface Statement {
   bind(...args: Array<string | number>): Statement
@@ -8,6 +10,8 @@ export interface Statement {
   all<T>(): Promise<{ results: T[] }>
 }
 export interface Environment {
+  TEAM_BOOTSTRAP?: string
+  TEAM_KEY?: string
   COLLABORA_EDITOR_URL?: string
   DB: { prepare(sql: string): Statement }
   FILES?: {
@@ -21,18 +25,19 @@ const protectedJson = (value: unknown, status = 200) => Response.json(value, {
 })
 const record = (row: Row) => sharedProject.parse({ ...row, data: JSON.parse(row.data) })
 
-async function authorize(request: Request, env: Environment, team: string) {
-  const match = request.headers.get('authorization')?.match(/^Bearer ([a-zA-Z0-9_-]{40,128})$/)
-  if (!match) return null
-  const hash = await sha256(new TextEncoder().encode(match[1]))
-  const member = await env.DB.prepare('SELECT role FROM member WHERE team=? AND token_hash=?').bind(team, hash)
-    .first<{ role: 'read' | 'write' }>()
-  return member && { ...member, hash }
-}
-
 export default {
   async fetch(request: Request, env: Environment) {
     const path = new URL(request.url).pathname
+    const activities = /^\/v1\/([a-z0-9][a-z0-9-]{1,63})\/activities\/([0-9a-f-]{36})(?:\/([0-9a-f-]{36})(?:\/(comments|file|versions|restore|live))?)?$/.exec(path)
+    if (activities) {
+      try { return await activityRoute(request,env,activities[1],activities[2],activities[3],activities[4]) }
+      catch(e) { return protectedJson({error:'Unable to process activity request.'},e instanceof z.ZodError || e instanceof SyntaxError ? 400 : 503) }
+    }
+    const teamPath = /^\/v1\/([a-z0-9][a-z0-9-]{1,63})\/team\/(create|join|invite|remove|account|members|provider|ask)$/.exec(path)
+    if (teamPath) {
+      try {return await teamRoute(request,env,teamPath[1],teamPath[2])}
+      catch (e) {return protectedJson({error:e instanceof z.ZodError ? 'Check the form values.' : 'Team service unavailable.'},e instanceof z.ZodError ? 400 : 503)}
+    }
     const office = /^\/wopi\/files\/([0-9a-f-]{36})(\/contents)?$/.exec(path)
     const projectFiles = /^\/v1\/([a-z0-9][a-z0-9-]{1,63})\/collaboration\/([0-9a-f-]{36})(?:\/([0-9a-f-]{36})(?:\/(versions|session))?)?$/.exec(path)
     const route = /^\/v1\/([a-z0-9][a-z0-9-]{1,63})\/(projects|files)(?:\/([0-9a-f-]{36,64}))?$/.exec(path)
@@ -43,6 +48,7 @@ export default {
         const [, team, project, id, action] = projectFiles!
         const member = await authorize(request, env, team)
         if (!member) return protectedJson({ error: 'Unauthorized.' }, 401)
+        if (member.project && member.project !== project) return protectedJson({error:'Project access denied.'},403)
         return await collaboration(request, env, { team, project, id, action, member })
       } catch {
         return protectedJson({ error: 'Collaborative storage is unavailable.' }, 503)
@@ -53,9 +59,10 @@ export default {
     try {
       const member = await authorize(request, env, team)
       if (!member) return protectedJson({ error: 'Unauthorized.' }, 401)
+      if (member.project && (resource === 'files' || (id && id !== member.project))) return protectedJson({error:'Project access denied.'},403)
       if (resource === 'files') return await documents(request, env, team, member.role, id)
       if (request.method === 'GET' && !id) {
-        const results = await env.DB.prepare('SELECT id, revision, data FROM shared_project WHERE team=? ORDER BY id LIMIT 501').bind(team).all<Row>()
+        const results = await env.DB.prepare(`SELECT id, revision, data FROM shared_project WHERE team=? AND (?=\'\' OR id=?) ORDER BY id LIMIT 501`).bind(team, member.project, member.project).all<Row>()
         if (results.results.length > 500) return protectedJson({ error: 'Workspace exceeds the project limit.' }, 413)
         return protectedJson(results.results.map(record))
       }
@@ -151,7 +158,7 @@ export async function readFile(request: Request) {
   return size ? bytes : null
 }
 
-async function readSmallRequest(request: Request) {
+export async function readSmallRequest(request: Request) {
   if (!request.body) return null
   const reader = request.body.getReader()
   let total = 0

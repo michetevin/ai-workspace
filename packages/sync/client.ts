@@ -1,3 +1,7 @@
+import { syncActivities } from './activity-client.ts'
+import { account,type TeamTask } from './team.ts'
+import { fileVersion,liveUpdate,roomTarget } from './activities.ts'
+import type { ProjectFolders } from '../storage/project-folder.ts'
 import { safeStorage } from 'electron'
 import { z } from 'zod'
 import { createHash } from 'node:crypto'
@@ -30,7 +34,7 @@ export class ProjectSync {
   #next = 0
   #failures = 0
 
-  constructor(private readonly path: string, private readonly store: WorkspaceStore) {}
+  constructor(private readonly path: string, private readonly store: WorkspaceStore,private readonly folders:ProjectFolders) {}
 
   status(): SyncStatus | null {
     const saved = this.#load()
@@ -76,7 +80,8 @@ export class ProjectSync {
     this.busy = true
     try {
       const snapshot = this.store.snapshot()
-      const projects = snapshot.projects.filter(p => p.id !== snapshot.organization?.id)
+      const identity = account.parse(await (await this.send('/team/account')).json())
+      const projects = snapshot.projects.filter(p => p.id !== snapshot.organization?.id && (!identity.project || p.id===identity.project))
       if (projects.length > 500) throw new Error('This service supports up to 500 shared projects per workspace.')
       const remote = new Map((await this.#get(saved)).map(record => [record.id, record]))
       const baseline = new Map(saved.baseline.map(record => [record.id, record]))
@@ -88,10 +93,12 @@ export class ProjectSync {
         const draft = local.get(id)
         let latest = remote.get(id)
         const before = baseline.get(id)
+        if(identity.role==='read' && !latest) continue
         const action = nextSyncAction(draft, latest, before)
         if (action === 'missing') throw new Error('The team is missing a previously synced project. Check for a service restore.')
         if (action === 'receive' && latest) this.store.applySharedProject(id, latest.data)
         if (action === 'send' && draft) {
+          if(identity.role==='read') continue
           const response = await this.#put(saved, id, draft, latest?.revision ?? 0)
           if (response.conflict) {
             saved.conflicts.push({ local: draft, remote: response.record })
@@ -106,6 +113,11 @@ export class ProjectSync {
         if (latest) baseline.set(id, latest)
       }
       saved.baseline = Array.from(baseline.values())
+      for (const id of baseline.keys()) {
+        if ((!identity.project || id===identity.project) && !saved.conflicts.some(c=>c.remote.id===id)) {
+          await syncActivities(saved.endpoint+'/'+saved.team,id,identity.role==='write',this.store,this.folders,this.send.bind(this))
+        }
+      }
       saved.lastSync = new Date().toISOString()
       saved.error = ''
       this.#failures = 0
@@ -156,6 +168,40 @@ export class ProjectSync {
   }
 
   #load() { const data = readJson(this.path); return data === undefined ? null : persistedSync.parse(data) }
+
+  async send(path:string,method:'GET'|'PUT'|'POST'='GET',body?:unknown) {
+    const saved=this.#load()
+    if(!saved) throw Error('Connect a team in Team sync first.')
+    const binary=Buffer.isBuffer(body)
+    const response=await fetch(saved.endpoint+'/v1/'+saved.team+path,{method,redirect:'error',signal:AbortSignal.timeout(60000),
+      headers:{authorization:'Bearer '+safeStorage.decryptString(Buffer.from(saved.encrypted,'base64')),'content-type':binary?'application/octet-stream':'application/json'},
+      body:body===undefined ? undefined : binary ? new Uint8Array(body as Buffer) : JSON.stringify(body)})
+    if(!response.ok) {
+      const message=await responseBytes(response,4096).then(b=>JSON.parse(b.toString()).error).catch(()=>undefined)
+      throw Error(typeof message==='string'?message:'Team service returned HTTP '+response.status+'.')
+    }
+    return response
+  }
+
+  async teamTask(input:TeamTask) {
+    const action=z.enum(['account','members','invite','remove','provider']).parse(input.action)
+    const {action:_action,...data}=input
+    return (await this.send('/team/'+action,action==='account'||action==='members'?'GET':'POST',Object.keys(data).length?data:undefined)).json()
+  }
+
+  async room(raw:unknown) {
+    const request=roomTarget.extend({action:z.enum(['read','write','versions','restore']),after:z.int().nonnegative().optional(),base:z.int().nonnegative().optional(),revision:z.int().positive().optional(),update:liveUpdate.optional(),seed:z.boolean().optional(),epoch:z.int().nonnegative().optional()}).parse(raw)
+    const {project,activity,action}=request
+    const path='/activities/'+project+'/'+activity
+    if(action==='versions') return z.array(fileVersion).parse(await (await this.send(path+'/versions')).json())
+    if(action==='restore') return (await this.send(path+'/restore?base='+request.base+'&revision='+request.revision,'POST',{})).json()
+    if(action==='write') return (await this.send(path+'/live?epoch='+(request.epoch ?? 0)+(request.seed?'&seed=1':''),'POST',liveUpdate.parse(request.update))).json()
+    return (await this.send(path+'/live?after='+(request.after ?? 0))).json()
+  }
+
+  async teamAsk(prompt:string) {
+    return z.object({answer:z.string()}).parse(await (await this.send('/team/ask','POST',{prompt})).json()).answer
+  }
 
   async documents() {
     const res = await this.#files('/files', 'GET')

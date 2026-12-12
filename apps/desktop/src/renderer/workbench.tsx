@@ -1,8 +1,10 @@
+import { BrandSettings } from './brand-settings.tsx'
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import { statuses, type OfficeKind, type Project, type Workspace } from '../../../../packages/domain/contracts.ts'
 import { ActivitiesPage } from './activities.tsx'
 import { AssistantPage, MediaPage, OfficePage, SyncPage, UpdatesPage } from './tools.tsx'
 import { CommandBar, fileLabels, openItem, parents, workspaceUrl } from './navigation.tsx'
+import { Priorities } from './priorities.tsx'
 import './workbench.css'
 
 const icons: Record<string, string> = {
@@ -96,10 +98,12 @@ export function Workbench({ data, onChange, style }: { data: Workspace; onChange
   }
   function cards(items: Project[]) {
     return <div className="card-grid">{items.map(p => {
-      const count = data.activities.filter(a => a.projectId === p.id).length
+      const tasks = data.activities.filter(a => a.projectId === p.id && !a.file)
+      const done = tasks.filter(a => a.status === 'Complete').length
       return <article key={p.id} className="project-card" data-tone={parseInt(p.id[0], 16) % 4}>
         <button className="card-open" onClick={() => openProject(p)}><span className="card-cover"><i className="folder-art" /><small>{p.status}</small></span>
-          <strong>{p.title}</strong><span className="card-description">{p.objective || (count + ' ' + (count === 1 ? 'activity' : 'activities'))}</span></button>
+          <strong>{p.title}</strong><span className="card-description">{p.objective || (p.deadline ? 'Due ' + p.deadline : 'No objective yet')}</span>
+          {tasks.length > 0 && <span className="task-meter"><progress value={done} max={tasks.length} aria-label="Tasks completed" />{done}/{tasks.length} done</span>}</button>
         <button className="card-edit" aria-label={'Edit ' + p.title} onClick={() => { setError(''); setModal({ kind: 'project', edit: p }) }}>Edit</button></article>
     })}</div>
   }
@@ -125,7 +129,7 @@ export function Workbench({ data, onChange, style }: { data: Workspace; onChange
         <p className="quiet-empty">Files you open will appear here.</p>}</section>
   }
   return <div className="shell studio" data-theme={org.branding.theme} style={style}>
-    <aside className="studio-rail"><div className="studio-brand"><img width="31" height="31" src="/workspace-icon.png" alt="" /><strong>AI Workspace</strong></div>
+    <aside className="studio-rail"><div className="studio-brand"><img width="31" height="31" src={org.branding.logo ?? "/workspace-icon.png"} alt="" /><strong>{org.branding.logo ? org.name : "AI Workspace"}</strong></div>
       <div className="org-name">{org.name}</div><nav aria-label="Workspace navigation">{['Home', 'Projects', 'My files'].map(navItem)}<hr />{tools.map(navItem)}</nav></aside>
     <div className="studio-main"><header className="studio-top"><CommandBar data={data} project={project} folder={folder} /><span className="avatar" title={org.administrator}>{org.administrator.slice(0, 1).toUpperCase()}</span></header>
       {error && !modal && <p role="alert" className="error">{error}</p>}
@@ -133,6 +137,7 @@ export function Workbench({ data, onChange, style }: { data: Workspace; onChange
         {project && <nav className="crumbs" aria-label="Folder path"><a href={workspaceUrl().href}>Home</a>{(mine ? [project] : ancestry).map(p => <a key={p.id} href={workspaceUrl(p.id).href}>{p.title}</a>)}{folders.map(a => <a key={a.id} href={workspaceUrl(project.id, a.id).href}>{a.title}</a>)}</nav>}
         {view === 'Home' && <main>
           <div className="page-title"><h1>Workspace home</h1><button className="primary" onClick={newProject}>＋ New project</button></div>
+          <Priorities projects={regularProjects} activities={data.activities} />
           {launchers()}
           <section><div className="section-line"><h2>Projects</h2><button className="link-button" onClick={() => navigate('Projects')}>View all ↗</button></div>
             {childProjects.length ? cards(childProjects.slice(0, 4)) : <button className="empty-create" onClick={newProject}><Icon name="folder" /> Create your first project</button>}</section>
@@ -154,7 +159,7 @@ export function Workbench({ data, onChange, style }: { data: Workspace; onChange
         {view === 'Ask AI' && <AssistantPage projects={data.projects} initialProjectId={project?.id} folderId={folder?.id} draft={draft} />}
         {view === 'Office' && <OfficePage projectId={project?.id} />}
         {view === 'Media tools' && <MediaPage />}{view === 'Team sync' && <SyncPage onChange={onChange} />}
-        {view === 'Settings' && <UpdatesPage />}
+        {view === 'Settings' && <><BrandSettings data={data} onChange={onChange}/><UpdatesPage /></>}
       </div></div>
     {modal && <Dialog title={modal.kind === 'project' ? (modal.edit ? 'Edit project' : project ? 'New subproject' : 'New project') : 'New ' + fileLabels[modal.kind]} close={() => { if (!busy) setModal(undefined) }}>
       <form onSubmit={submit}><label>Name<input name="title" maxLength={120} required autoFocus defaultValue={modal.kind === 'project' ? modal.edit?.title : ''} /></label>

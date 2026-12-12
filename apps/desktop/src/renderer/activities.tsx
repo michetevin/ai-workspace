@@ -17,8 +17,10 @@ export function ActivitiesPage({ data, onChange, initialProjectId, folderId, emb
   data: Workspace; onChange: (next: Workspace) => void; initialProjectId?: string; folderId?: string; embedded?: boolean
 }) {
   const [selection, setSelection] = useState(initialProjectId ?? data.projects[0]?.id ?? '')
-  const [mode, setMode] = useState<ActivityKind | 'choose' | 'details' | null>(null)
-  const [selectedId, setSelectedId] = useState('')
+  const requested = embedded ? new URLSearchParams(location.search).get('details') : null
+  const target = requested && data.activities.find(a => a.id === requested && a.projectId === selection && a.parentActivityId === folderId)
+  const [mode, setMode] = useState<ActivityKind | 'choose' | 'details' | null>(target ? 'details' : null)
+  const [selectedId, setSelectedId] = useState(target ? target.id : '')
   const [search, setSearch] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)

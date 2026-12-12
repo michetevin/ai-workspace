@@ -1,3 +1,4 @@
+import type { Enrollment,TeamTask } from '../sync/team.ts'
 import { z } from 'zod'
 import type { DocumentVersion, OfficeSession, ProjectDocument, SharedDocument, SyncInput, SyncStatus } from '../sync/contract.ts'
 import type { UpdateStatus } from '../updates/updates.ts'
@@ -75,8 +76,11 @@ export interface ToolApi {
   convertMedia(profile: 'mp4' | 'wav'): Promise<boolean>
   provider(): Promise<ProviderStatus | null>
   saveProvider(input: ProviderInput): Promise<ProviderStatus>
-  ask(input: { prompt: string; activityId?: string; projectId?: string }): Promise<string>
+  ask(input: { prompt: string; team?:boolean;plan?:boolean; activityId?: string; projectId?: string }): Promise<string>
   testProvider(): Promise<string>
+  enroll(input:Enrollment): Promise<SyncStatus | null>
+  team(input:TeamTask): Promise<any>
+  room(input:{project:string;activity:string;action:'read'|'write'|'versions'|'restore';after?:number;epoch?:number;seed?:boolean;base?:number;revision?:number;update?:{operation:string;data:string}}): Promise<any>
   syncStatus(): Promise<SyncStatus | null>
   syncConfigure(input: SyncInput): Promise<SyncStatus | null>
   syncNow(): Promise<SyncStatus | null>
