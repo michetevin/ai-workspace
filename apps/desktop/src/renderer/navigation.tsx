@@ -36,7 +36,7 @@ export function website(text: string) {
   } catch { }
 }
 
-export function CommandBar({ data, project, folder }: { data: Workspace; project?: Project; folder?: Activity }) {
+export function CommandBar({ data, project, folder, file }: { data: Workspace; project?: Project; folder?: Activity; file?: Activity }) {
   const seed = new URLSearchParams(location.search).get('q') ?? ''
   const [query, setQuery] = useState(seed)
   const [visible, setVisible] = useState(Boolean(seed))
@@ -50,9 +50,11 @@ export function CommandBar({ data, project, folder }: { data: Workspace; project
         field.current?.select()
       }
     }
+    const focus = () => { field.current?.focus(); field.current?.select() }
+    addEventListener('workspace-focus',focus)
     addEventListener('keydown', shortcut)
     if (seed) field.current?.focus()
-    return () => removeEventListener('keydown', shortcut)
+    return () => {removeEventListener('keydown', shortcut);removeEventListener('workspace-focus',focus)}
   }, [])
   const raw = query.trim()
   const prefix = /^(ai|google|find)(?:\s*:\s*|\s+)/i.exec(raw)
@@ -89,10 +91,22 @@ export function CommandBar({ data, project, folder }: { data: Workspace; project
   if (!mode || mode === 'google') choices.push(google)
   if (!mode && !likelyQuestion) choices.push(ai)
   const pick = (index: number) => { const item = choices[index]; if (item) { setVisible(false); item.go() } }
+  const disk = (a:Project|Activity)=>data.diskNames?.[a.id] || a.title
+  const parts = [{name:'Home',url:workspaceUrl()}]
+  for(const p of parents(data.projects,project?.id,p=>p.parentId))
+    if(p.id!==data.organization?.id) parts.push({name:disk(p),url:workspaceUrl(p.id)})
+  for(const a of parents(data.activities,folder?.id,a=>a.parentActivityId))
+    parts.push({name:disk(a),url:workspaceUrl(a.projectId,a.id)})
+  const view = new URLSearchParams(location.search).get('view')
+  const end = file ? data.diskNames?.[file.id] || file.file?.name : view && !['Folder','Home'].includes(view) ? view : ''
   return <form className="command" role="search" onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setVisible(false) }}
     onSubmit={e => { e.preventDefault(); if (term) pick(selected) }}>
     <span className="search-glyph" aria-hidden="true" />
-    <input ref={field} aria-label="Search workspace, browse or ask AI" placeholder="Search workspace, browse or ask AI" autoComplete="off"
+    {!visible && !query && <div className="location" aria-label="Location">
+      {parts.map(({name,url},i)=><a key={i} target={file?'_blank':undefined} rel="noopener" href={url.href}>{name}</a>)}
+      {end && <strong>{end}</strong>}
+    </div>}
+    <input ref={field} aria-label="Search workspace, browse or ask AI" placeholder={visible ? "Search workspace, browse or ask AI" : "Search or enter URL"} autoComplete="off"
       value={query} onFocus={() => setVisible(true)} onChange={e => { setQuery(e.target.value); setVisible(true); setSelected(0) }}
       onKeyDown={e => {
         if (e.key === 'Escape') { setVisible(false); field.current?.blur() }

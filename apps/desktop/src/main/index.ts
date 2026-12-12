@@ -1,3 +1,4 @@
+import { setupTabs } from './tabs.ts'
 import { safeStorage, app, BrowserWindow, dialog, ipcMain, protocol, shell } from 'electron'
 import { readFile, writeFile, lstat, unlink } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
@@ -16,7 +17,8 @@ import { connectTeam,type TeamTask } from '../../../../packages/sync/team.ts'
 import { ProjectSync } from '../../../../packages/sync/client.ts'
 import { DesktopUpdates } from '../../../../packages/updates/updates.ts'
 import { ProjectFolders } from '../../../../packages/storage/project-folder.ts'
-import { launchChromium } from './chromium.ts'
+import { officeSession } from '../../../../packages/sync/contract.ts'
+import { startDesktopEditor, launchChromium } from './chromium.ts'
 import { blankOffice } from '../../../../packages/office/blank.ts'
 import {
   activityFile, activityFileLimit, activityFileTarget, activityFileWrite, newFileActivity, type OfficeKind,
@@ -25,12 +27,15 @@ import {
 const origin = 'workspace://desktop'
 const entry = origin + '/index.html'
 const assets = new Map([
+  ['/tabs.html','text/html; charset=utf-8'],
+  ['/tabs.js','text/javascript; charset=utf-8'],
+  ['/workspace-icon.png', 'image/png'],
   ['/index.html', 'text/html; charset=utf-8'],
   ['/workspace.js', 'text/javascript; charset=utf-8'],
   ['/chromium-bridge.js', 'text/javascript; charset=utf-8'],
   ['/workspace.css', 'text/css; charset=utf-8'],
 ])
-const csp = "default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+const csp = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src http://127.0.0.1:*; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'workspace', privileges: { standard: true, secure: true, supportFetchAPI: true } },
@@ -40,8 +45,15 @@ const chromiumExecutable = app.isPackaged
   ? (existsSync(packagedChromium) ? packagedChromium : undefined)
   : process.env.AIWS_CHROMIUM_EXECUTABLE
 const zetaRuntime = app.isPackaged ? join(process.resourcesPath, 'zeta-office') : process.env.AIWS_ZETA_DIR
-app.setName(chromiumExecutable && app.isPackaged ? 'AI Workspace Chromium Preview' : 'AI Workspace')
-app.setAppUserModelId(chromiumExecutable && app.isPackaged ? 'org.aiworkspace.chromium.preview' : 'org.aiworkspace.desktop')
+const standalone = app.isPackaged && existsSync(join(process.resourcesPath, 'zeta-office', 'soffice.wasm'))
+if (standalone) {
+  app.setName('AI Workspace Desktop')
+  app.setPath('userData', join(app.getPath('appData'), 'AI Workspace Desktop'))
+  app.setAppUserModelId('org.aiworkspace.desktop.tabs')
+} else {
+  app.setName(chromiumExecutable && app.isPackaged ? 'AI Workspace Chromium Preview' : 'AI Workspace')
+  app.setAppUserModelId(chromiumExecutable && app.isPackaged ? 'org.aiworkspace.chromium.preview' : 'org.aiworkspace.desktop')
+}
 if (!app.isPackaged && process.env.AIWS_TEST_PROFILE) app.setPath('userData', process.env.AIWS_TEST_PROFILE)
 
 if (!app.requestSingleInstanceLock()) {
@@ -60,6 +72,10 @@ if (!app.requestSingleInstanceLock()) {
     const store = new WorkspaceStore(join(app.getPath('userData'), 'workspace.sqlite'), app.getVersion())
     app.once('will-quit', () => store.close())
 
+    const native = Boolean(zetaRuntime && existsSync(join(zetaRuntime, 'soffice.wasm')))
+    const editor = native ? await startDesktopEditor(join(__dirname, 'ui'), zetaRuntime!) : null
+    if (editor) app.once('will-quit', editor.close)
+    const trusted = (url: string) => url.split('?')[0] === entry
     protocol.handle('workspace', async request => {
       const url = new URL(request.url)
       const contentType = assets.get(url.pathname)
@@ -70,13 +86,17 @@ if (!app.requestSingleInstanceLock()) {
       return new Response(new Uint8Array(content), { headers: {
         'Content-Type': contentType,
         'Content-Security-Policy': csp,
+        'Cross-Origin-Opener-Policy': 'same-origin',
+        'Cross-Origin-Embedder-Policy': 'require-corp',
         'X-Content-Type-Options': 'nosniff',
       } })
     })
 
     const desktop = new BrowserWindow({
+      ...(native ? {titleBarStyle: 'hidden' as const, titleBarOverlay:{color:'#e7ebf5',symbolColor:'#1b2743',height:41}} : {}),
+      icon: join(__dirname, 'ui', 'workspace-icon.png'),
       title: 'AI Workspace',
-      show: !chromiumExecutable,
+      show: native || !chromiumExecutable,
       width: 1180,
       height: 840,
       minWidth: 760,
@@ -93,16 +113,18 @@ if (!app.requestSingleInstanceLock()) {
       },
     })
     window = desktop
-    desktop.once('closed', () => { window = null })
+    desktop.once('closed',()=>{window=null})
     const contents = desktop.webContents
-    contents.setWindowOpenHandler(() => ({ action: 'deny' }))
-    contents.on('will-navigate', event => event.preventDefault())
-    contents.on('will-attach-webview', event => event.preventDefault())
-    contents.session.setPermissionRequestHandler((_sender, _permission, callback) => callback(false))
-    contents.session.setPermissionCheckHandler(() => false)
-
+    contents.setWindowOpenHandler(()=>({action:'deny'}))
+    contents.on('will-navigate',event=>event.preventDefault())
+    contents.on('will-attach-webview',event=>event.preventDefault())
+    contents.session.setPermissionRequestHandler((_sender,_permission,callback)=>callback(false))
+    contents.session.setPermissionCheckHandler(()=>false)
+    const allowed = editor ? setupTabs(desktop,editor.url) : (c: Electron.WebContents)=>c===contents
     const profile = app.getPath('userData')
-    const folders = new ProjectFolders(join(profile, 'projects'))
+    const folders = new ProjectFolders(join(profile, 'projects'), native ?
+      join(!app.isPackaged && process.env.AIWS_TEST_PROFILE ? profile : app.getPath('documents'), 'AI Workspace') : undefined)
+    if (store.ready()) folders.refresh(store.snapshot())
     const runtime = runtimePaths(app.isPackaged ? join(process.resourcesPath, 'runtimes') : join(process.cwd(), 'runtimes', 'ready'))
     const browser = new WorkspaceBrowser(desktop, join(profile, 'browser.json'))
     const office = new OfficeLibrary(desktop, join(profile, 'documents'), runtime)
@@ -110,7 +132,7 @@ if (!app.requestSingleInstanceLock()) {
     const assistant = new AssistantService(join(profile, 'provider.json'))
     const sync = new ProjectSync(join(profile, 'sync.json'), store, folders)
     const updates = new DesktopUpdates(desktop, store, profile)
-    const syncTimer = setInterval(() => { try { sync.tick() } catch { /* The status screen exposes invalid settings. */ } }, 15_000)
+    const syncTimer = setInterval(() => { try { sync.tick() } catch { /* The status screen exposes invalid settings. */ } }, 5_000)
     app.once('before-quit', () => clearInterval(syncTimer))
     const askInput = z.strictObject({ prompt: z.string().trim().min(1).max(12_000), projectId: z.uuid().optional(), activityId: z.uuid().optional(),team:z.boolean().optional(),plan:z.boolean().optional() })
     const documentInput = z.strictObject({ projectId: z.uuid(), id: z.uuid() })
@@ -124,6 +146,16 @@ if (!app.requestSingleInstanceLock()) {
       return bytes
     }
     const handlers = {
+      'workspace:open-office': async (input: unknown) => {
+        const { action, token, expires } = officeSession.parse(input)
+        if (expires <= Date.now()) throw Error('Please reopen this document.')
+        const officeWindow = new BrowserWindow({ width: 1180, height: 850, autoHideMenuBar: true,
+          icon: join(__dirname, 'ui', 'workspace-icon.png'), webPreferences: { sandbox: true, contextIsolation: true } })
+        officeWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+        await officeWindow.loadURL(action, { postData: [{type:'rawData', bytes:Buffer.from(new URLSearchParams({
+          access_token:token,access_token_ttl:String(expires)
+        }).toString())}], extraHeaders:'Content-Type: application/x-www-form-urlencoded' })
+      },
       'workspace:snapshot': () => store.snapshot(),
       'workspace:home-files': () => { store.ensureHomeFiles(); return store.snapshot() },
       'workspace:branding': (input: unknown) => store.setBranding(input),
@@ -172,7 +204,7 @@ if (!app.requestSingleInstanceLock()) {
           bytes = template.bytes
         }
         const id = randomUUID()
-        const destination = await folders.createActivityFile(snapshot, { projectId: request.projectId, id }, file, bytes)
+        const destination = await folders.createActivityFile(snapshot, { projectId: request.projectId, id }, file, bytes, request.parentActivityId, title)
         try {
           return { id, data: store.addFileActivity(id, request.projectId, title, file, request.parentActivityId) }
         } catch (error) {
@@ -189,9 +221,11 @@ if (!app.requestSingleInstanceLock()) {
         store.markOpened(target.id)
         return { name: file.name, ...bytes }
       },
-      'workspace:activity-file-write': (input: unknown) => {
+      'workspace:activity-file-write': async (input: unknown) => {
         const { content, revision, ...target } = activityFileWrite.parse(input)
-        return folders.writeActivityFile(store.snapshot(), target, revision, validateArchive(Buffer.from(content, 'base64')))
+        const result = await folders.writeActivityFile(store.snapshot(), target, revision, validateArchive(Buffer.from(content, 'base64')))
+        sync.requestUpload(target.projectId)
+        return result
       },
       'workspace:activity-comment': (input: unknown) => store.addComment(input),
       'workspace:open-project-folder': async (input: unknown) => {
@@ -220,7 +254,7 @@ if (!app.requestSingleInstanceLock()) {
         const { path } = await folders.open(store.snapshot(), projectId)
         const template = blankOffice(kind)
         const name = title + '.' + template.extension
-        await writeFile(join(path, 'files', name), template.bytes, { flag: 'wx' }).catch(error => {
+        await writeFile(folders.layout ? join(path,name) : join(path, 'files', name), template.bytes, { flag: 'wx' }).catch(error => {
           if (error.code === 'EEXIST') throw new Error('A file with this name is already in the project folder.')
           throw error
         })
@@ -294,27 +328,35 @@ if (!app.requestSingleInstanceLock()) {
         return request.plan?JSON.stringify(parsePlan(answer)):answer
       },
     }
-    function invoke(channel: string, input: unknown) {
+    async function invoke(channel: string, input: unknown) {
       if (!Object.hasOwn(handlers, channel)) throw new Error('Unknown workspace operation.')
       if (channel.startsWith('tools:') && !store.ready()) throw new Error('Complete organization setup first.')
-      return handlers[channel as keyof typeof handlers](input)
+      const result = await handlers[channel as keyof typeof handlers](input)
+      if (channel.startsWith('workspace:') && result && typeof result==='object') {
+        const data = 'projects' in result ? result : 'data' in result ? result.data : null
+        if (data && 'projects' in data && 'activities' in data) {
+          const paths=folders.refresh(data)
+          if(paths) Object.assign(data,{diskNames:Object.fromEntries([...paths].map(([id,path])=>[id,basename(path)]))})
+        }
+      }
+      return result
     }
     for (const channel of Object.keys(handlers)) {
       ipcMain.handle(channel, (event, input: unknown) => {
         const frame = event.senderFrame
-        if (event.sender !== contents || !frame || frame !== contents.mainFrame || frame.url !== entry) {
+        if (!allowed(event.sender) || !frame || frame !== event.sender.mainFrame || !trusted(frame.url)) {
           throw new Error('Untrusted workspace request.')
         }
         return invoke(channel, input)
       })
     }
-    if (chromiumExecutable) {
+    if (chromiumExecutable && !native) {
       chromium = await launchChromium(chromiumExecutable, profile, join(__dirname, 'ui'), invoke,
         !app.isPackaged && Boolean(process.env.AIWS_TEST_PROFILE), zetaRuntime)
       app.once('before-quit', chromium.close)
       void chromium.closed.then(() => app.quit())
     } else {
-      await desktop.loadURL(entry)
+      await desktop.loadURL(native ? origin + '/tabs.html' : entry)
     }
   }).catch(error => {
     console.error(error)

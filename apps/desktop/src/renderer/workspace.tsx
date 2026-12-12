@@ -14,11 +14,20 @@ import { ActivityDocument } from './activity-document.tsx'
 
 declare global {
   interface Window {
+    desktopEditorUrl?: string
     workspace: WorkspaceApi
     projectWindow?: (id: string) => void
     officeTab?: (session: OfficeSession) => Promise<void>
     activityTab?: (projectId: string, id: string) => Promise<void>
     workspaceEditor?: Promise<string | null>
+  }
+}
+
+if (window.desktopEditorUrl) {
+  window.workspaceEditor = Promise.resolve(window.desktopEditorUrl)
+  window.projectWindow = id => { window.open('/index.html?project=' + encodeURIComponent(id),'_blank','noopener') }
+  window.activityTab = async (project, activity) => {
+    window.open('/index.html?' + new URLSearchParams({project, activity}), '_blank', 'noopener')
   }
 }
 

@@ -65,6 +65,7 @@ export const initialCategories = ['Communication', 'Accountability', 'Coordinati
 
 export type AuditEntry = { id: number; action: string; subject: string; occurredAt: string }
 export type Workspace = {
+  diskNames?: Record<string,string>
   version: string
   organization: Organization | null
   projects: Project[]

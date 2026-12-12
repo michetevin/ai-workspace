@@ -1,0 +1,16 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>AI Workspace</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:13px "Segoe UI",sans-serif;background:#e7ebf5;color:#1b2743}
+header,nav,form,.tab,button{display:flex;align-items:center}
+header{height:42px;gap:7px;padding:4px 150px 0 10px;-webkit-app-region:drag}
+nav,button,form{-webkit-app-region:no-drag}nav{min-width:0;overflow:auto;scrollbar-width:none;gap:4px}
+button{border:0;background:none;font:inherit;color:inherit;border-radius:7px;height:28px;justify-content:center;cursor:pointer;flex-shrink:0}
+button:hover{background:#142c5814}button:disabled{opacity:.4}.tab{width:202px;min-width:118px;gap:6px;padding:0 6px 0 10px;height:38px;border-radius:10px 10px 0 0}
+.tab[aria-current=true],form{background:white}.tab button:first-child{flex:1;min-width:0;justify-content:flex-start;gap:8px;padding:0}
+.tab span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;unicode-bidi:plaintext}.tab button:last-child{width:22px;height:22px;font-size:16px}
+#new,form button{font-size:19px;width:29px}form{height:46px;padding:5px 12px;gap:6px;border-bottom:1px solid #dae0e9}form[hidden]{display:none}
+input{flex:1;border:1px solid #dbe2ed;background:#f5f7fb;height:33px;padding:0 13px;border-radius:9px;font:14px "Segoe UI";direction:ltr}
+input:focus{outline:2px solid #495ac3}small{color:#ad3416}
+</style><script src="/tabs.js" defer></script></head>
+<body><header><nav aria-label="Tabs"></nav><button id="new" title="New tab (Ctrl+T)" aria-label="New tab">+</button></header>
+<form hidden><button type="button" id="back" title="Back">←</button><button type="button" id="forward" title="Forward">→</button><button type="button" id="reload" title="Reload">↻</button><button type="button" id="home" title="Home">⌂</button><input aria-label="Web address or search" autocomplete="off" spellcheck="false"><small></small></form></body></html>

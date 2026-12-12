@@ -14,7 +14,7 @@ const origin = 'chrome-extension://' + extensionId
 const manifest = {
   manifest_version: 3,
   name: 'AI Workspace',
-  version: '0.5.0',
+  version: '0.6.0',
   key,
   icons: { 128: 'workspace-icon.png' },
   permissions: ['storage', 'tabs'],
@@ -42,7 +42,7 @@ const officeRuntime = new Map([
   ['zeta.js', 'text/javascript; charset=utf-8'],
 ])
 
-async function serveEditor(response: ServerResponse, name: string, editorDir: string, runtime: string) {
+async function serveEditor(response: ServerResponse, name: string, editorDir: string, runtime: string, parent = origin) {
   const mime = editorAssets.get(name) ?? officeRuntime.get(name)
   if (!mime) { response.writeHead(404).end(); return }
   response.setHeader('Content-Type', mime)
@@ -51,7 +51,7 @@ async function serveEditor(response: ServerResponse, name: string, editorDir: st
   response.setHeader('Cross-Origin-Resource-Policy', editorAssets.has(name) ? 'cross-origin' : 'same-origin')
   response.setHeader('Content-Security-Policy',
     "default-src 'none'; script-src 'self' 'unsafe-eval' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; " +
-    "img-src 'self' blob: data:; connect-src 'self' blob:; frame-ancestors " + origin + "; base-uri 'none'; form-action 'none'")
+    "img-src 'self' blob: data:; connect-src 'self' blob:; frame-ancestors " + parent + "; base-uri 'none'; form-action 'none'")
   if (editorAssets.has(name)) {
     try { response.end(await readFile(join(editorDir, name))) }
     catch { response.writeHead(404).end() }
@@ -158,4 +158,20 @@ export async function launchChromium(
     server.close()
     throw error
   }
+}
+
+export async function startDesktopEditor(assets: string, runtime: string) {
+  const server = createServer((req, res) => {
+    const addr = server.address()
+    if (!addr || typeof addr === 'string' || req.headers.host !== '127.0.0.1:' + addr.port || req.method !== 'GET') {
+      res.writeHead(403).end()
+      return
+    }
+    void serveEditor(res, (req.url ?? '').slice(1), join(assets, 'editor'), runtime, 'workspace://desktop')
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const addr = server.address()
+  if (!addr || typeof addr === 'string') throw Error('Office runtime failed to start.')
+  return { url: 'http://127.0.0.1:' + addr.port + '/index.html', close: () => { server.close(); server.closeAllConnections() } }
 }

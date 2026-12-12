@@ -10,7 +10,7 @@ function send(type, data = {}, transfer = []) {
   parent.postMessage({ type, ...data }, host, transfer)
 }
 
-if (/^chrome-extension:\/\/[a-p]{32}$/.test(host) && parent !== window) {
+if ((host === 'workspace://desktop' || /^chrome-extension:\/\/[a-p]{32}$/.test(host)) && parent !== window) {
   if (!crossOriginIsolated) {
     send('editor-error', { message: 'The browser could not start the isolated Office editor.' })
   } else {

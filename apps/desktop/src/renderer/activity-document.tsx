@@ -26,7 +26,8 @@ export function ActivityDocument({ activity, project, data }: { activity: Activi
   const queuedSave = useRef<{ bytes: ArrayBuffer; editVersion: number } | null>(null)
   const opening = useRef(false)
   const [editor, setEditor] = useState<URL>()
-  const [showSearch, setShowSearch] = useState(false)
+  const auto = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const started = useRef(0)
   const folder = data.activities.find(a => a.id === activity.parentActivityId)
   const [fullTools, setFullTools] = useState(false)
   const [ready, setReady] = useState(false)
@@ -58,7 +59,7 @@ export function ActivityDocument({ activity, project, data }: { activity: Activi
       }
     }
     addEventListener('beforeunload', beforeClose)
-    return () => { live = false; removeEventListener('beforeunload', beforeClose) }
+    return () => { clearTimeout(auto.current); live = false; removeEventListener('beforeunload', beforeClose) }
   }, [])
 
   function postTool(type: 'command'|'layout', value: string|boolean) {
@@ -67,6 +68,8 @@ export function ActivityDocument({ activity, project, data }: { activity: Activi
 
   function save() {
     if (!ready || !editor || waitingForEditor.current || writing.current) return
+    clearTimeout(auto.current)
+    started.current=0
     waitingForEditor.current = true
     setSaving(true)
     setError('')
@@ -79,6 +82,15 @@ export function ActivityDocument({ activity, project, data }: { activity: Activi
     const timer = !ready ? setTimeout(() => {
       setError(current => current || 'The editor is taking longer than expected. You can retry opening this file.')
     }, 90_000) : undefined
+    function schedule() {
+      clearTimeout(auto.current)
+      started.current ||= Date.now()
+      auto.current = setTimeout(()=>{
+        if(!live || modified.current===saved.current) return
+        if(waitingForEditor.current || writing.current) {auto.current=setTimeout(schedule,250);return}
+        save()
+      },Math.min(1200,Math.max(0,5000-(Date.now()-started.current))))
+    }
     async function onMessage(event: MessageEvent) {
       if (!editor || event.origin !== editor.origin || event.source !== frame.current?.contentWindow) return
       try {
@@ -100,7 +112,7 @@ export function ActivityDocument({ activity, project, data }: { activity: Activi
             setMessage('Saved locally')
             break
           case 'workspace-search':
-            setShowSearch(true)
+            window.dispatchEvent(new Event('workspace-focus'))
             break
           case 'editor-layout':
             setFullTools(data.full === true)
@@ -108,7 +120,8 @@ export function ActivityDocument({ activity, project, data }: { activity: Activi
           case 'editor-modified':
             if (!Number.isSafeInteger(data.editVersion)) break
             modified.current = data.editVersion
-            setMessage('Unsaved changes')
+            setMessage('Editing…')
+            schedule()
             break
           case 'save-request':
             save()
@@ -155,35 +168,20 @@ export function ActivityDocument({ activity, project, data }: { activity: Activi
     return () => { live = false; clearTimeout(timer); removeEventListener('message', onMessage) }
   }, [editor, ready, project.id, activity.id])
 
-  useEffect(() => {
-    if (showSearch) document.querySelector<HTMLInputElement>('.document-workspace .command input')?.focus()
-    const shortcut = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); setShowSearch(true) }
-      if (event.key === 'Escape') setShowSearch(false)
-    }
-    addEventListener('keydown', shortcut)
-    return () => removeEventListener('keydown', shortcut)
-  }, [showSearch])
-
   return <main className="document-workspace">
-    <header className="editing-bar">
-      <a className="editor-parent" href={workspaceUrl(project.id,activity.parentActivityId).href} target="_blank" rel="noopener" title={'Open '+(folder?.title ?? project.title)}>‹ {folder?.title ?? project.title}</a>
-      <h1>{activity.title}</h1>
-      <span className="save-state" role="status">{saving ? 'Saving…' : error ? '' : message}</span>
-      <button type="button" className="editor-search" aria-label="Search workspace" aria-expanded={showSearch} onClick={()=>setShowSearch(!showSearch)}>⌕ Search</button>
-      <button type="button" disabled={!ready || saving} onClick={save}>Save</button>
-    </header>
-    {showSearch && <div className="editor-command"><CommandBar data={data} project={project} folder={folder}/></div>}
+    <div className="editor-command"><CommandBar data={data} project={project} folder={folder} file={activity}/></div>
     <div className="format-bar" role="toolbar" aria-label="Editor tools">
       <strong>{fileLabels[activity.file!.kind]}</strong>
       {!fullTools && [...commonCommands,...editorCommands[activity.file!.kind]].map(([command,symbol,label])=>
         <button key={command} className={'tool-'+command} type="button" aria-label={label} title={label} disabled={!ready}
           onMouseDown={e=>e.preventDefault()} onClick={()=>postTool('command',command)}>{symbol}</button>)}
+      <span className="save-state" role="status">{saving ? 'Saving…' : error ? 'Save unavailable' : message}</span>
       <button type="button" className="advanced-toggle" disabled={!ready} aria-pressed={fullTools}
         onClick={()=>postTool('layout',!fullTools)}>{fullTools?'Compact tools':'All tools'}</button>
     </div>
     {error && <div className="document-error">
       <p role="alert">{error}</p>
+      {ready && <button type="button" disabled={saving} onClick={save}>Retry save</button>}
       {!ready && <button className="secondary" onClick={() => location.reload()}>Retry editor</button>}
       {!ready && <button className="secondary" onClick={() => void window.workspace.openProjectFolder(project.id).catch(fail)}>Open project folder</button>}
     </div>}

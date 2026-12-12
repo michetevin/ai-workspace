@@ -1,3 +1,4 @@
+import { DiskLayout } from './disk-layout.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, open, readdir, lstat, readFile, rename, writeFile, unlink } from 'node:fs/promises'
 import { extname, join } from 'node:path'
@@ -7,7 +8,12 @@ import { writeJson } from './json-file.ts'
 export class ProjectFolders {
   readonly #writes = new Set<string>()
   readonly #root: string
-  constructor(root: string) { this.#root = root }
+  readonly layout?: DiskLayout
+  constructor(root: string, visibleRoot?: string) {
+    this.#root = root
+    if (visibleRoot) this.layout = new DiskLayout(visibleRoot,root)
+  }
+  refresh(workspace: Workspace) { return this.layout?.refresh(workspace) }
 
   async open(workspace: Workspace, id: string) {
     const project = workspace.projects.find(item => item.id === id)
@@ -20,10 +26,18 @@ export class ProjectFolders {
     await this.#directory(join(path, 'files'))
     const metadata = { project, activities }
     writeJson(join(path, 'workspace-context.json'), metadata)
-    return { path, metadata }
+    return { path:this.refresh(workspace)?.get(id) ?? path, metadata }
   }
 
-  async createActivityFile(workspace: Workspace, target: ActivityFileTarget, file: ActivityFile, bytes: Buffer) {
+  async createActivityFile(workspace: Workspace, target: ActivityFileTarget, file: ActivityFile, bytes: Buffer, parentActivityId?: string, title?: string) {
+    if (this.layout) {
+      const activity = workspace.activities.find(a=>a.id===target.id)
+      const next = activity ? workspace : {...workspace, activities:[...workspace.activities,
+        {...target, file, title:title ?? file.name, parentActivityId} as Workspace['activities'][number]]}
+      const dest=this.layout.refresh(next).get(target.id)!
+      await writeFile(dest,bytes,{flag:'wx'})
+      return dest
+    }
     const { path } = await this.open(workspace, target.projectId)
     const directory = join(path, 'files', target.id)
     await this.#directory(directory)
@@ -59,6 +73,7 @@ export class ProjectFolders {
   async #activityFilePath(workspace: Workspace, target: ActivityFileTarget) {
     const activity = workspace.activities.find(item => item.id === target.id && item.projectId === target.projectId)
     if (!activity?.file) throw new Error('This activity file is unavailable.')
+    if(this.layout) return this.layout.refresh(workspace).get(target.id)!
     const base = join(this.#root, target.projectId)
     const files = join(base, 'files')
     const folder = join(files, activity.id)
@@ -80,7 +95,7 @@ export class ProjectFolders {
 
   async context(workspace: Workspace, id: string, activityId?: string) {
     const { path, metadata } = await this.open(workspace, id)
-    const files = join(path, 'files')
+    const files = this.layout ? path : join(path, 'files')
     let relevant = metadata.activities
     if (activityId) {
       if (!relevant.some(a => a.id === activityId)) throw new Error('This activity is unavailable.')

@@ -67,6 +67,11 @@ export class ProjectSync {
     return this.status()
   }
 
+  requestUpload(projectId: string) {
+    if (projectId===this.store.snapshot().organization?.id || !this.#load()?.automatic) return
+    this.#next = Math.min(this.#next, Date.now()+3000)
+  }
+
   tick() {
     if (this.busy || Date.now() < this.#next || !this.store.ready()) return
     const saved = this.#load()
@@ -159,6 +164,7 @@ export class ProjectSync {
         const { id: _id, version: _version, ...draft } = current
         if (JSON.stringify(draft) !== JSON.stringify(conflict.local)) throw new Error('The local project changed. Sync before resolving.')
         this.store.applySharedProject(id, latest.data)
+        this.folders.refresh(this.store.snapshot())
       }
       saved.baseline = [...saved.baseline.filter(item => item.id !== id), accepted]
       saved.conflicts = saved.conflicts.filter(item => item.remote.id !== id)

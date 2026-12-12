@@ -43,8 +43,6 @@ export function Workbench({ data, onChange, style }: { data: Workspace; onChange
   const regularProjects = data.projects.filter(p => p.id !== org.id)
   const childProjects = regularProjects.filter(p => p.parentId === project?.id)
   const recentFiles = (data.recentFileIds ?? []).map(id => data.activities.find(a => a.id === id)).filter(a => !!a?.file)
-  const ancestry = parents(regularProjects, project?.id, p => p.parentId)
-  const folders = parents(data.activities, folder?.id, a => a.parentActivityId)
   const title = view === 'Folder' ? folder?.title ?? project?.title ?? 'Workspace' : view
   useEffect(() => {
     document.title = title + ' · ' + org.name
@@ -130,11 +128,10 @@ export function Workbench({ data, onChange, style }: { data: Workspace; onChange
   }
   return <div className="shell studio" data-theme={org.branding.theme} style={style}>
     <aside className="studio-rail"><div className="studio-brand"><img width="31" height="31" src={org.branding.logo ?? "/workspace-icon.png"} alt="" /><strong>{org.branding.logo ? org.name : "AI Workspace"}</strong></div>
-      <div className="org-name">{org.name}</div><nav aria-label="Workspace navigation">{['Home', 'Projects', 'My files'].map(navItem)}<hr />{tools.map(navItem)}</nav></aside>
+      <div className="org-name">{org.name} · v{data.version}</div><nav aria-label="Workspace navigation">{['Home', 'Projects', 'My files'].map(navItem)}<hr />{tools.map(navItem)}</nav></aside>
     <div className="studio-main"><header className="studio-top"><CommandBar data={data} project={project} folder={folder} /><span className="avatar" title={org.administrator}>{org.administrator.slice(0, 1).toUpperCase()}</span></header>
       {error && !modal && <p role="alert" className="error">{error}</p>}
       <div className="studio-body">
-        {project && <nav className="crumbs" aria-label="Folder path"><a href={workspaceUrl().href}>Home</a>{(mine ? [project] : ancestry).map(p => <a key={p.id} href={workspaceUrl(p.id).href}>{p.title}</a>)}{folders.map(a => <a key={a.id} href={workspaceUrl(project.id, a.id).href}>{a.title}</a>)}</nav>}
         {view === 'Home' && <main>
           <div className="page-title"><h1>Workspace home</h1><button className="primary" onClick={newProject}>＋ New project</button></div>
           <Priorities projects={regularProjects} activities={data.activities} />
@@ -164,7 +161,7 @@ export function Workbench({ data, onChange, style }: { data: Workspace; onChange
     {modal && <Dialog title={modal.kind === 'project' ? (modal.edit ? 'Edit project' : project ? 'New subproject' : 'New project') : 'New ' + fileLabels[modal.kind]} close={() => { if (!busy) setModal(undefined) }}>
       <form onSubmit={submit}><label>Name<input name="title" maxLength={120} required autoFocus defaultValue={modal.kind === 'project' ? modal.edit?.title : ''} /></label>
         {modal.kind === 'project' && <><label>Objective<textarea name="objective" maxLength={4000} defaultValue={modal.edit?.objective} /></label><div className="form-grid"><label>Status<select name="status" defaultValue={modal.edit?.status}>{statuses.map(s => <option key={s}>{s}</option>)}</select></label><label>Due date<input name="deadline" type="date" defaultValue={modal.edit?.deadline} /></label></div></>}
-        {modal.kind !== 'project' && <p className="dialog-location">Save in {folder?.title ?? project?.title ?? 'My files'}</p>}
+        {modal.kind !== 'project' && <p className="dialog-location">Save in {folder?.title ?? (mine ? 'Home' : project?.title) ?? 'Home'}</p>}
         {error && <p role="alert" className="error">{error}</p>}<div className="actions"><button className="secondary" type="button" disabled={busy} onClick={() => setModal(undefined)}>Cancel</button>
           <button className="primary" disabled={busy}>{modal.kind === 'project' ? (modal.edit ? 'Save changes' : 'Create project') : 'Create and open'}</button></div></form></Dialog>}
   </div>

@@ -27,7 +27,7 @@ await Promise.all([
   }),
   copyFile(desktop + '/renderer/index.html', 'dist/ui/index.html'),
   copyFile(desktop + '/renderer/office.html', 'dist/ui/office.html'),
-  ...['newtab.html', 'newtab.js', 'workspace-icon.png'].map(file => copyFile(desktop + '/renderer/' + file, 'dist/ui/' + file)),
+  ...['tabs.js','tabs.html','newtab.html', 'newtab.js', 'workspace-icon.png'].map(file => copyFile(desktop + '/renderer/' + file, 'dist/ui/' + file)),
   copyFile(desktop + '/renderer/startup.js', 'dist/ui/startup.js'),
   cp(desktop + '/renderer/editor', 'dist/ui/editor', { recursive: true }),
 ])

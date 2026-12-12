@@ -47,7 +47,14 @@ export async function syncActivities(team:string,project:string,canWrite:boolean
     if(canWrite) for(const {id:replyId,text,at} of current?.comments ?? []) {
       if(!known.has(replyId)) await send(base+'/comments','POST',{id:replyId,text,at})
     }
-    const file=current?.file ?? shared?.data.file
+  }
+  // Resolve parent folders only after all remote metadata is present.
+  const resolved=store.snapshot()
+  folders.refresh(resolved)
+  for(const {id,file} of resolved.activities.filter(a=>a.projectId===project)) {
+    if(!remote.has(id) && !canWrite) continue
+    const check=store.checkpoint(team,id)
+    const base=path+'/'+id
     if(!file) continue
     const target={projectId:project,id}
     const workspace=store.snapshot()

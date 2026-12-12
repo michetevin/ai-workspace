@@ -2,11 +2,13 @@
 
 AI Workspace is a Windows-first desktop workspace for organizations. Set up a local organization and its theme, organize projects and activities, and use the browser, office library, media tools, and optional assistant from the same workspace.
 
-Home opens on every new Chromium tab. Start a Writer document, spreadsheet, or presentation in My files, or open a project and create it inside an activity. Projects can contain subprojects. Activity details include a location selector for organizing files and tasks. The editors run LibreOffice locally and offer a compact toolbar with access to the full Office controls.
+AI Workspace Desktop opens Home in a tab. Ctrl+T opens a new Home tab, Ctrl+Tab switches tabs, and Ctrl+W closes the active tab. Web tabs show the website address and use a separate browsing session.
+
+Home maps to Documents/AI Workspace. Project and activity names form the folder path. Existing unrelated filenames get a numbered alternative. Office edits autosave locally, and team sync uploads project files when automatic sync is enabled. Home files stay local.
 
 On Home, select Overdue, Next 7 days (including today), or Unassigned to review open tasks across projects and subprojects. Select a task to change its owner, deadline, or status. Unassigned tasks can also appear in a deadline list. Progress on each project counts its direct tasks, excluding files.
 
-Use Ctrl+K in the workspace to search. Enter a URL, a project or file name, or a question. Suggestions show where Enter will take you. Use `find:`, `google:`, or `ai:` to choose a destination explicitly. From a website, type `ws` in the Chromium address bar and press Tab to enter a workspace query.
+Use Ctrl+K in the workspace to search. Enter a URL, a project or file name, or a question. Suggestions show where Enter will take you. Use `find:`, `google:`, or `ai:` to choose a destination explicitly.
 
 ## Run locally
 
@@ -23,7 +25,7 @@ npm start
 
 The wizard asks for organization and administrator information and previews the workspace palette, appearance, and typeface. SQLite stores projects, activities, checklists, comments, and audit history locally. Office editing and media processing use local companion runtimes.
 
-For the Chromium preview, run `npm run prepare:browser-office` and set `AIWS_ZETA_DIR` to the resulting directory. Set `AIWS_CHROMIUM_EXECUTABLE` to the full path to an upstream Windows Chromium executable before running `npm start`. The workspace uses a dedicated Chromium profile. New Tab is provided by an unpacked extension that ships with the preview.
+For the tabbed desktop app, run `npm run prepare:browser-office` and set AIWS_ZETA_DIR to the resulting directory before running `npm start`.
 
 ## Workspace tools
 
@@ -42,7 +44,7 @@ npm run package:windows
 
 On success, the NSIS installer is written to `release/` with LibreOffice, Python, Pillow, and FFmpeg. Windows CI installs it in a disposable runner profile, checks the installed runtimes, and uploads the installer and SHA-256 checksum to the run. These are development builds with manual updates.
 
-To make a side-by-side Chromium preview installer, set `AIWS_CHROMIUM_DIR` to the Chromium distribution directory containing `chrome.exe` and `LICENSE.chromium.txt`. Set `AIWS_RUNTIMES_DIR` and `AIWS_ZETA_DIR` to the prepared runtime directories. Run `npm run package:chromium-preview`. The preview has its own workspace profile and package identity.
+To build AI Workspace Desktop, set AIWS_RUNTIMES_DIR and AIWS_ZETA_DIR to the prepared runtime directories. Run `npm run package:chromium-preview`. The app uses a separate AI Workspace Desktop profile.
 
 ## Project documentation
 
@@ -52,4 +54,4 @@ To make a side-by-side Chromium preview installer, set `AIWS_CHROMIUM_DIR` to th
 - [Third-party notices](THIRD_PARTY_NOTICES.md)
 - [Team sync, updates, and recovery](docs/operators.md)
 
-Runtime branding import and custom installer branding, project and activity attachments, automatic activity sync, finer permission controls, AI action approval, and optional model packs are future milestones. Signed releases and public redistribution require maintainer approval.
+Signed releases and public redistribution require maintainer approval.

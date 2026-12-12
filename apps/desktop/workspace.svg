@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Workspace">
+  <defs><linearGradient id="night" x1="0" x2=".58" y1="0" y2="1">
+    <stop stop-color="#363B82"/><stop offset="1" stop-color="#161943"/>
+  </linearGradient></defs>
+  <rect x="4" y="4" width="248" height="248" rx="58" fill="url(#night)"/>
+  <path fill="#fff" d="M28 68H68L91 148 117 68H151L110 191H73Z"/>
+  <path fill="#B2BCFF" d="M117 68H151L178 148 166 191H154L133 124Z"/>
+  <path fill="#FF805C" d="M188 68H228L185 191H150Z"/>
+</svg>
